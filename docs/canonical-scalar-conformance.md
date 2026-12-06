@@ -1,5 +1,5 @@
 # Canonical scalar conformance subset
 
-Mini accepts the canonical scalar entry syntax pub fnc main(): int and selected cases pinned from atto-lang/atto-common-source/contracts/atto-scalar-v1/cases.json. Supported cases include canonical addition, precedence, parentheses, signed i64 boundaries and compile-time rejection of constant add/subtract/multiply overflow. The manifest remains NOT_EXECUTED until exact-head Mini CI performs these tests.
+Mini accepts canonical pub fnc main(): int syntax and selected hash-pinned cases from atto-lang/atto-common-source/contracts/atto-scalar-v1/cases.json. Supported scope includes addition, precedence, parentheses, signed i64 boundaries and compile-time rejection of constant add/subtract/multiply overflow. The manifest remains NOT_EXECUTED until exact-head Mini CI executes these cases.
 
-Upstream cases requiring local bindings, pure function calls or multiple function declarations remain unsupported. The parser is still a bootstrap subset and is not claimed to be a reused copy of the canonical frontend. The percent operator is rejected because the upstream scalar contract removes modulo syntax.
+Local bindings, pure calls and multi-function declarations remain unsupported. The percent operator is rejected because the shared scalar contract removes modulo syntax. This is a restricted bootstrap parser, not a direct copy of the complete canonical frontend.

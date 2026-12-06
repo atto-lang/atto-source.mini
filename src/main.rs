@@ -4,7 +4,6 @@ mod expr;
 mod hir;
 mod mir;
 
-use cranelift_codegen::ir::instructions::BlockArg;
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlagsData, types};
 use cranelift_codegen::settings::{self, Configurable};
@@ -19,6 +18,9 @@ const STATUS_OVERFLOW: i32 = 1;
 const STATUS_DIV_ZERO: i32 = 2;
 
 fn emit(program: &mir::Program) -> Result<Vec<u8>, String> {
+    if !cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        return Err("E_MINI_TARGET: stage 3 supports Linux x86_64 only".into());
+    }
     if program.result_type != hir::Type::I64 {
         return Err("E_MINI_CODEGEN: unsupported result type".into());
     }

@@ -205,9 +205,11 @@ fn parse_positive(s: &str) -> Result<i64, String> {
     i64::try_from(parse_magnitude(s)?)
         .map_err(|_| "E_MINI_STAGE2: positive integer literal out of range".into())
 }
+#[cfg(test)]
 fn checked(value: Option<i64>, operation: &str) -> Result<i64, String> {
     value.ok_or_else(|| format!("E_MINI_STAGE2: checked {} failed", operation))
 }
+#[cfg(test)]
 fn eval(expr: &Expr) -> Result<i64, String> {
     match expr {
         Expr::Literal(n) => Ok(*n),
@@ -232,6 +234,7 @@ fn eval(expr: &Expr) -> Result<i64, String> {
 pub fn parse_program(source: &str) -> Result<Program, String> {
     Parser::new(source)?.parse_program()
 }
+#[cfg(test)]
 pub fn compile_constant_program(source: &str) -> Result<i64, String> {
     let program = parse_program(source)?;
     if !program.params.is_empty() {

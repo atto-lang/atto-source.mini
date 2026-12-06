@@ -83,6 +83,9 @@ pub fn fold_constants(code: &[Instruction]) -> Result<Vec<Instruction>, String> 
             Instruction::AddChecked | Instruction::SubChecked | Instruction::MulChecked | Instruction::DivChecked => {
                 let (right_code, right) = stack.pop().ok_or("E_MINI_MIR: fold stack underflow")?;
                 let (mut left_code, left) = stack.pop().ok_or("E_MINI_MIR: fold stack underflow")?;
+                if matches!(instruction, Instruction::DivChecked) && right == Some(0) {
+                    return Err("E_MINI_MIR: constant division by zero".into());
+                }
                 if let (Some(a), Some(b)) = (left, right) {
                     let folded = match instruction {
                         Instruction::AddChecked => a.checked_add(b).ok_or("E_MINI_MIR: constant addition overflow")?,
