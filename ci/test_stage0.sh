@@ -24,6 +24,22 @@ set +e; "$tmp/div_guest"; actual=$?; set -e
 test "$actual" = 0
 
 
+# Successful runtime subtraction and multiplication.
+printf 'fnc main(a:int,b:int)->int{return a-b*2;}\n' > "$tmp/submul.atto"
+"$compiler" emit-object < "$tmp/submul.atto" > "$tmp/submul.o"
+cc -c runtime/linux_x86_64_test_submul.S -o "$tmp/submul_start.o"
+ld -static -z noexecstack -o "$tmp/submul_guest" "$tmp/submul_start.o" "$tmp/submul.o"
+set +e; "$tmp/submul_guest"; actual=$?; set -e
+test "$actual" = 0
+
+# Successful runtime signed division and remainder.
+printf 'fnc main(a:int,b:int)->int{return a/b+a%%b;}\n' > "$tmp/divrem.atto"
+"$compiler" emit-object < "$tmp/divrem.atto" > "$tmp/divrem.o"
+cc -c runtime/linux_x86_64_test_divrem.S -o "$tmp/divrem_start.o"
+ld -static -z noexecstack -o "$tmp/divrem_guest" "$tmp/divrem_start.o" "$tmp/divrem.o"
+set +e; "$tmp/divrem_guest"; actual=$?; set -e
+test "$actual" = 0
+
 # Runtime-variable multiplication overflow must not publish a partial result.
 printf 'fnc main(a:int,b:int)->int{return a*b;}\n' > "$tmp/mul.atto"
 "$compiler" emit-object < "$tmp/mul.atto" > "$tmp/mul.o"

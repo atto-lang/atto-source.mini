@@ -71,6 +71,20 @@
       "source": "fnc main(a:int,b:int)->int{return a%b;}",
       "expected": "runtime_i64min_minus1_status=0_output=0",
       "execution_status": "not_executed"
+    },
+    {
+      "id": "stage2-runtime-sub-mul",
+      "profile": "mini-stage2",
+      "source": "fnc main(a:int,b:int)->int{return a-b*2;}",
+      "expected": "runtime_50_4_status=0_output=42",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage2-runtime-div-rem",
+      "profile": "mini-stage2",
+      "source": "fnc main(a:int,b:int)->int{return a/b+a%b;}",
+      "expected": "runtime_42_5_status=0_output=10",
+      "execution_status": "not_executed"
     }
   ],
   "note": "This corpus records intended checks. It is not a conformance certification."
