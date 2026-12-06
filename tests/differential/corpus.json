@@ -78,6 +78,27 @@
       "source": "pub fnc main(): int { int x = 7; const int y = x * 6; return y; }",
       "expected": "native_exit=42",
       "execution_status": "not_executed"
+    },
+    {
+      "id": "stage3-local-read-order",
+      "profile": "mini-stage3",
+      "source": "pub fnc main(): int { int x = 7; const int y = x * 6; return y; }",
+      "expected": "native_exit=42",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage3-reject-forward-local",
+      "profile": "mini-stage3",
+      "source": "pub fnc main(): int { int x = y; int y = 2; return x; }",
+      "expected": "compile_error_before_object",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage3-reject-runtime-const",
+      "profile": "mini-stage3",
+      "source": "pub fnc main(int p): int { const int x = p; return x; }",
+      "expected": "compile_error_before_object",
+      "execution_status": "not_executed"
     }
   ],
   "note": "This corpus records intended checks. It is not a conformance certification."

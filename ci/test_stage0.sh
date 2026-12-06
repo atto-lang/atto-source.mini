@@ -101,6 +101,9 @@ for source in \
   'fnc main(a:int,b:int,c:int,d:int,e:int)->int{return a;}' \
   'fnc main(a:int,b:int)->int{return a/0;}' \
   'pub fnc main(int p): int { const int x = p; return x; }' \
+  'pub fnc main(): int { int x = y; int y = 2; return x; }' \
+  'pub fnc main(): int { int x = x + 1; return x; }' \
+  'pub fnc main(): int { int x = 1; const int x = 2; return x; }' \
   'fnc main()->int{return 9223372036854775807+1;}'; do
   if printf '%s\n' "$source" | "$compiler" emit-object > "$tmp/rejected.o" 2> "$tmp/error"; then
     echo "unexpected acceptance: $source" >&2; exit 1
