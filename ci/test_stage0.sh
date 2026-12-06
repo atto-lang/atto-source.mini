@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+set -euo pipefail
+test "$(uname -s):$(uname -m)" = Linux:x86_64
+compiler="$(realpath target/release/atto-mini)"
+tmp="$(mktemp -d)"
+trap 'rm -rf "$tmp"' EXIT
+
+run_contract_case() {
+  local fixture="$1" expected="$2"
+  "$compiler" emit-object < "$fixture" > "$tmp/contract.o"
+  cc -c runtime/linux_x86_64_start.S -o "$tmp/contract_start.o"
+  ld -static -z noexecstack -o "$tmp/contract_guest" "$tmp/contract_start.o" "$tmp/contract.o"
+  set +e; "$tmp/contract_guest"; local actual=$?; set -e
+  test "$actual" = "$expected"
+}
+
+# Runtime-variable checked addition: success, overflow, output publication.
+printf 'fnc main(a:int,b:int)->int{return a+b;}\n' > "$tmp/add.atto"
+"$compiler" emit-object < "$tmp/add.atto" > "$tmp/add.o"
+cc -c runtime/linux_x86_64_test_add.S -o "$tmp/add_start.o"
+ld -static -z noexecstack -o "$tmp/add_guest" "$tmp/add_start.o" "$tmp/add.o"
+test -z "$(nm -u "$tmp/add_guest")"
+set +e; "$tmp/add_guest"; actual=$?; set -e
+test "$actual" = 0
+
+# Runtime-variable division by zero returns a distinct status and leaves output unchanged.
+printf 'fnc main(a:int,b:int)->int{return a/b;}\n' > "$tmp/div.atto"
+"$compiler" emit-object < "$tmp/div.atto" > "$tmp/div.o"
+cc -c runtime/linux_x86_64_test_div.S -o "$tmp/div_start.o"
+ld -static -z noexecstack -o "$tmp/div_guest" "$tmp/div_start.o" "$tmp/div.o"
+test -z "$(nm -u "$tmp/div_guest")"
+set +e; "$tmp/div_guest"; actual=$?; set -e
+test "$actual" = 0
+
+
+# Successful runtime subtraction and multiplication.
+printf 'fnc main(a:int,b:int)->int{return a-b*2;}\n' > "$tmp/submul.atto"
+"$compiler" emit-object < "$tmp/submul.atto" > "$tmp/submul.o"
+cc -c runtime/linux_x86_64_test_submul.S -o "$tmp/submul_start.o"
+ld -static -z noexecstack -o "$tmp/submul_guest" "$tmp/submul_start.o" "$tmp/submul.o"
+set +e; "$tmp/submul_guest"; actual=$?; set -e
+test "$actual" = 0
+
+# Successful runtime signed division.
+printf 'fnc main(a:int,b:int)->int{return a/b;}\n' > "$tmp/divsuccess.atto"
+"$compiler" emit-object < "$tmp/divsuccess.atto" > "$tmp/divsuccess.o"
+cc -c runtime/linux_x86_64_test_div_success.S -o "$tmp/divsuccess_start.o"
+ld -static -z noexecstack -o "$tmp/divsuccess_guest" "$tmp/divsuccess_start.o" "$tmp/divsuccess.o"
+set +e; "$tmp/divsuccess_guest"; actual=$?; set -e
+test "$actual" = 0
+
+# Runtime-variable multiplication overflow must not publish a partial result.
+printf 'fnc main(a:int,b:int)->int{return a*b;}\n' > "$tmp/mul.atto"
+"$compiler" emit-object < "$tmp/mul.atto" > "$tmp/mul.o"
+cc -c runtime/linux_x86_64_test_mul.S -o "$tmp/mul_start.o"
+ld -static -z noexecstack -o "$tmp/mul_guest" "$tmp/mul_start.o" "$tmp/mul.o"
+set +e; "$tmp/mul_guest"; actual=$?; set -e
+test "$actual" = 0
+
+# Zero-parameter source still uses the checked-result ABI and is a real native process.
+printf 'fnc main()->int{return 2+3*4;}\n' > "$tmp/const.atto"
+"$compiler" emit-object < "$tmp/const.atto" > "$tmp/const.o"
+cc -c runtime/linux_x86_64_start.S -o "$tmp/const_start.o"
+ld -static -z noexecstack -o "$tmp/const_guest" "$tmp/const_start.o" "$tmp/const.o"
+test -z "$(nm -u "$tmp/const_guest")"
+set +e; "$tmp/const_guest"; actual=$?; set -e
+test "$actual" = 14
+
+# Native local bindings preserve declaration order and SSA local identity.
+printf 'pub fnc main(): int { int x = 7; const int y = x * 6; return y; }\n' > "$tmp/locals.atto"
+"$compiler" emit-object < "$tmp/locals.atto" > "$tmp/locals.o"
+cc -c runtime/linux_x86_64_start.S -o "$tmp/locals_start.o"
+ld -static -z noexecstack -o "$tmp/locals_guest" "$tmp/locals_start.o" "$tmp/locals.o"
+set +e; "$tmp/locals_guest"; actual=$?; set -e
+test "$actual" = 42
+
+run_contract_case tests/conformance/atto-scalar-v1/type-first-readonly.atto 42
+run_contract_case tests/conformance/atto-scalar-v1/pure-call.atto 42
+run_contract_case tests/conformance/atto-scalar-v1/type-first-parameter.atto 42
+
+# Real two-argument native helper call.
+printf 'pub fnc sum(x:int,y:int):int{return x+y;} pub fnc main():int{return sum(20,22);}\n' > "$tmp/call2.atto"
+"$compiler" emit-object < "$tmp/call2.atto" > "$tmp/call2.o"
+cc -c runtime/linux_x86_64_start.S -o "$tmp/call2_start.o"
+ld -static -z noexecstack -o "$tmp/call2_guest" "$tmp/call2_start.o" "$tmp/call2.o"
+set +e; "$tmp/call2_guest"; actual=$?; set -e
+test "$actual" = 42
+
+# A checked arithmetic failure in a callee must propagate through the caller.
+printf 'pub fnc bump(x:int):int{return x+1;} pub fnc main():int{return bump(9223372036854775807);}\n' > "$tmp/callfail.atto"
+"$compiler" emit-object < "$tmp/callfail.atto" > "$tmp/callfail.o"
+cc -c runtime/linux_x86_64_start.S -o "$tmp/callfail_start.o"
+ld -static -z noexecstack -o "$tmp/callfail_guest" "$tmp/callfail_start.o" "$tmp/callfail.o"
+set +e; "$tmp/callfail_guest"; actual=$?; set -e
+test "$actual" = 99
+
+
+# Hash-pinned canonical scalar subset from atto-common-source.
+run_contract_case tests/conformance/atto-scalar-v1/canonical-add.atto 42
+run_contract_case tests/conformance/atto-scalar-v1/precedence.atto 14
+run_contract_case tests/conformance/atto-scalar-v1/parentheses.atto 20
+run_contract_case tests/conformance/atto-scalar-v1/signed-minimum.atto 0
+run_contract_case tests/conformance/atto-scalar-v1/signed-max-minus-one.atto 254
+for fixture in checked-add-overflow checked-sub-overflow checked-mul-overflow; do
+  if "$compiler" emit-object < "tests/conformance/atto-scalar-v1/$fixture.atto" > "$tmp/contract-rejected.o" 2> "$tmp/contract-error"; then
+    echo "canonical overflow fixture unexpectedly compiled: $fixture" >&2; exit 1
+  fi
+  test ! -s "$tmp/contract-rejected.o"
+done
+
+if "$compiler" emit-object < tests/conformance/atto-scalar-v1/removed-modulo.atto > "$tmp/modulo.o" 2> "$tmp/modulo-error"; then
+  echo "removed modulo operator unexpectedly compiled" >&2; exit 1
+fi
+test ! -s "$tmp/modulo.o"
+
+# Fail closed: malformed, unsupported or oversized input emits no object.
+for source in \
+  'define actor A as end' \
+  'fnc main(a:int)->int{return missing+a;}' \
+  'fnc main(a:int,a:int)->int{return a;}' \
+  'fnc main(a:int,b:int,c:int,d:int,e:int)->int{return a;}' \
+  'fnc main(a:int,b:int)->int{return a/0;}' \
+  'fnc inc(x:int):int{return x;} fnc main():int{return missing(1);}' \
+  'fnc inc(x:int):int{return x;} fnc main():int{return inc();}' \
+  'fnc f():int{return g();} fnc g():int{return f();} fnc main():int{return f();}' \
+  'pub fnc main(int p): int { const int x = p; return x; }' \
+  'pub fnc main(): int { int x = y; int y = 2; return x; }' \
+  'pub fnc main(): int { int x = x + 1; return x; }' \
+  'pub fnc main(): int { int x = 1; const int x = 2; return x; }' \
+  'fnc main()->int{return 9223372036854775807+1;}'; do
+  if printf '%s\n' "$source" | "$compiler" emit-object > "$tmp/rejected.o" 2> "$tmp/error"; then
+    echo "unexpected acceptance: $source" >&2; exit 1
+  fi
+  test ! -s "$tmp/rejected.o"
+done
+echo 'STAGE4_PURE_CALL_AOT_PASS'

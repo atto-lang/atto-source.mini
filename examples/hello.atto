@@ -1,0 +1,4 @@
+// Illustrative only: the current stage-0 compiler does not admit this source yet.
+fnc main() -> int {
+    return 0;
+}

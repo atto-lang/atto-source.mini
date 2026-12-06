@@ -1,0 +1,147 @@
+{
+  "schema": "atto.mini.differential-corpus.v1",
+  "status": "bootstrap-only",
+  "cases": [
+    {
+      "id": "stage0-i64-return-42",
+      "source": "fnc main() -> int { return 42; }",
+      "expected": "native_exit_low_8_bits=42",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "actor-syntax-rejected",
+      "source_file": "tests/negative/actor_rejected.atto",
+      "expected": "compile_error_before_object",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage1-checked-constant-precedence",
+      "profile": "mini-stage1",
+      "source": "fnc main() -> int { return 2 + 3 * 4; }",
+      "expected": "native_exit_low_8_bits=14",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage1-checked-constant-overflow",
+      "profile": "mini-stage1",
+      "source": "fnc main() -> int { return 9223372036854775807 + 1; }",
+      "expected": "compile_error_before_object",
+      "diagnostic": "E_MINI_STAGE1",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage1-divide-by-zero",
+      "profile": "mini-stage1",
+      "source": "fnc main() -> int { return 1 / 0; }",
+      "expected": "compile_error_before_object",
+      "diagnostic": "E_MINI_STAGE1",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage2-runtime-add",
+      "profile": "mini-stage2",
+      "source": "fnc main(a:int,b:int)->int{return a+b;}",
+      "expected": "runtime_40_2_status=0_output=42",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage2-runtime-add-overflow",
+      "profile": "mini-stage2",
+      "source": "fnc main(a:int,b:int)->int{return a+b;}",
+      "expected": "runtime_i64max_1_status=1_output_unchanged",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage2-runtime-div-zero",
+      "profile": "mini-stage2",
+      "source": "fnc main(a:int,b:int)->int{return a/b;}",
+      "expected": "runtime_1_0_status=2_output_unchanged",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage2-runtime-mul-overflow",
+      "profile": "mini-stage2",
+      "source": "fnc main(a:int,b:int)->int{return a*b;}",
+      "expected": "runtime_3037000500_squared_status=1_output_unchanged",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage2-runtime-sub-mul",
+      "profile": "mini-stage2",
+      "source": "fnc main(a:int,b:int)->int{return a-b*2;}",
+      "expected": "runtime_50_4_status=0_output=42",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage3-local-bindings",
+      "profile": "mini-stage3",
+      "source": "pub fnc main(): int { int x = 7; const int y = x * 6; return y; }",
+      "expected": "native_exit=42",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage3-local-read-order",
+      "profile": "mini-stage3",
+      "source": "pub fnc main(): int { int x = 7; const int y = x * 6; return y; }",
+      "expected": "native_exit=42",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage3-reject-forward-local",
+      "profile": "mini-stage3",
+      "source": "pub fnc main(): int { int x = y; int y = 2; return x; }",
+      "expected": "compile_error_before_object",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage3-reject-runtime-const",
+      "profile": "mini-stage3",
+      "source": "pub fnc main(int p): int { const int x = p; return x; }",
+      "expected": "compile_error_before_object",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage4-pure-direct-call",
+      "profile": "mini-stage4",
+      "source": "pub fnc inc(x: int): int { return x + 1; } pub fnc main(): int { return inc(41); }",
+      "expected": "native_exit=42",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage4-reject-unknown-call",
+      "profile": "mini-stage4",
+      "source": "pub fnc main(): int { return missing(1); }",
+      "expected": "compile_error_before_object",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage4-reject-wrong-arity",
+      "profile": "mini-stage4",
+      "source": "pub fnc inc(x:int):int{return x;} pub fnc main():int{return inc();}",
+      "expected": "compile_error_before_object",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage4-reject-recursion",
+      "profile": "mini-stage4",
+      "source": "pub fnc f():int{return g();} pub fnc g():int{return f();} pub fnc main():int{return f();}",
+      "expected": "compile_error_before_object",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage4-two-arg-helper-call",
+      "profile": "mini-stage4",
+      "source": "pub fnc sum(x:int,y:int):int{return x+y;} pub fnc main():int{return sum(20,22);}",
+      "expected": "native_exit=42",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage4-propagate-helper-overflow",
+      "profile": "mini-stage4",
+      "source": "pub fnc bump(x:int):int{return x+1;} pub fnc main():int{return bump(9223372036854775807);}",
+      "expected": "native_exit=99 (status=overflow propagated)",
+      "execution_status": "not_executed"
+    }
+  ],
+  "note": "This corpus records intended checks. It is not a conformance certification."
+}

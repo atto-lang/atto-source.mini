@@ -1,0 +1,43 @@
+name: Mini native stage-0
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-stage0:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact source commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Verify commit and source tree
+        env:
+          EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse --verify HEAD)" = "$EXPECTED_HEAD_SHA"
+          SOURCE_TREE="$(git rev-parse 'HEAD^{tree}')"
+          test "$(git cat-file -t "$SOURCE_TREE")" = tree
+          test "$(git write-tree)" = "$SOURCE_TREE"
+          echo "SOURCE_COMMIT=$EXPECTED_HEAD_SHA"
+          echo "SOURCE_TREE=$SOURCE_TREE"
+      - name: Bootstrap lockfile and audit dependencies
+        run: |
+          set -euo pipefail
+          cargo generate-lockfile
+          sha256sum Cargo.lock
+          bash ci/audit_profile.sh
+      - name: Test and build release compiler
+        run: |
+          set -euo pipefail
+          cargo test --locked
+          cargo build --locked --release
+      - name: Execute linked native guests and negative cases
+        run: bash ci/test_stage0.sh

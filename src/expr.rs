@@ -1,0 +1,185 @@
+//! Bounded actor-free scalar frontend subset with pure named function calls.
+const MAX_TOKENS: usize = 512;
+const MAX_DEPTH: usize = 64;
+const MAX_PARAMS: usize = 4;
+const MAX_LOCALS: usize = 64;
+const MAX_FUNCTIONS: usize = 32;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Token { Word(String), Number(String), Punct(char), Arrow }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Op { Add, Sub, Mul, Div }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Expr {
+    Literal(i64), Param(usize), Local(usize), Call(String, Vec<Expr>),
+    Neg(Box<Expr>), Binary(Op, Box<Expr>, Box<Expr>),
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalDecl { pub name: String, pub initializer: Expr, pub is_const: bool }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FunctionDecl {
+    pub name: String, pub params: Vec<String>, pub locals: Vec<LocalDecl>, pub result: Expr,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Program { pub functions: Vec<FunctionDecl>, pub entry: usize }
+
+struct Parser { tokens: Vec<Token>, at: usize, depth: usize, params: Vec<String>, locals: Vec<LocalDecl> }
+
+impl Parser {
+    fn new(source: &str) -> Result<Self, String> {
+        if source.len() > 4096 || !source.is_ascii() {
+            return Err("E_MINI_PARSE: source limit or non-ASCII input".into());
+        }
+        let bytes=source.as_bytes(); let mut i=0; let mut tokens=Vec::new();
+        while i<bytes.len() {
+            if bytes[i].is_ascii_whitespace(){i+=1;continue;}
+            let start=i;
+            match bytes[i] {
+                b if b.is_ascii_alphabetic()||b==b'_' => {
+                    i+=1; while i<bytes.len()&&(bytes[i].is_ascii_alphanumeric()||bytes[i]==b'_'){i+=1;}
+                    tokens.push(Token::Word(source[start..i].to_owned()));
+                }
+                b if b.is_ascii_digit() => {
+                    i+=1; while i<bytes.len()&&(bytes[i].is_ascii_digit()||bytes[i]==b'_'){i+=1;}
+                    tokens.push(Token::Number(source[start..i].to_owned()));
+                }
+                b'-' if bytes.get(i+1)==Some(&b'>') => {i+=2;tokens.push(Token::Arrow);}
+                b'+'|b'-'|b'*'|b'/'|b'('|b')'|b'{'|b'}'|b';'|b':'|b','|b'=' => {
+                    i+=1;tokens.push(Token::Punct(bytes[start] as char));
+                }
+                _=>return Err("E_MINI_PARSE: unsupported token".into()),
+            }
+            if tokens.len()>MAX_TOKENS{return Err("E_MINI_PARSE: token budget exceeded".into());}
+        }
+        Ok(Self{tokens,at:0,depth:0,params:Vec::new(),locals:Vec::new()})
+    }
+    fn peek(&self)->Option<&Token>{self.tokens.get(self.at)}
+    fn take(&mut self)->Result<Token,String>{
+        let t=self.tokens.get(self.at).cloned().ok_or_else(||"E_MINI_PARSE: unexpected end".to_string())?;
+        self.at+=1;Ok(t)
+    }
+    fn expect_word(&mut self,w:&str)->Result<(),String>{
+        match self.take()?{Token::Word(x) if x==w=>Ok(()),_=>Err(format!("E_MINI_PARSE: expected word {w}"))}
+    }
+    fn expect_punct(&mut self,p:char)->Result<(),String>{
+        match self.take()?{Token::Punct(x) if x==p=>Ok(()),_=>Err(format!("E_MINI_PARSE: expected punctuation {p}"))}
+    }
+    fn parse_program(mut self)->Result<Program,String>{
+        let mut functions=Vec::new();
+        while self.at<self.tokens.len(){
+            if functions.len()>=MAX_FUNCTIONS{return Err("E_MINI_PARSE: function limit exceeded".into());}
+            if matches!(self.peek(),Some(Token::Word(w)) if w=="pub"){self.at+=1;}
+            self.expect_word("fnc")?;
+            let name=match self.take()?{Token::Word(n)=>n,_=>return Err("E_MINI_PARSE: expected function name".into())};
+            if functions.iter().any(|f:&FunctionDecl|f.name==name){return Err(format!("E_MINI_PARSE: duplicate function {name}"));}
+            self.params.clear();self.locals.clear();
+            self.expect_punct('(')?;
+            if !matches!(self.peek(),Some(Token::Punct(')'))){
+                loop{
+                    let first=match self.take()?{Token::Word(n)=>n,_=>return Err("E_MINI_PARSE: expected parameter or type".into())};
+                    let param=if first=="int"{match self.take()?{Token::Word(n)=>n,_=>return Err("E_MINI_PARSE: expected parameter name".into())}}
+                    else{self.expect_punct(':')?;self.expect_word("int")?;first};
+                    if self.params.len()>=MAX_PARAMS||self.params.contains(&param){return Err("E_MINI_PARSE: duplicate or excessive parameters".into());}
+                    self.params.push(param);
+                    match self.peek(){Some(Token::Punct(','))=>self.at+=1,Some(Token::Punct(')'))=>break,_=>return Err("E_MINI_PARSE: expected comma or )".into())}
+                }
+            }
+            self.expect_punct(')')?;
+            match self.take()?{Token::Arrow=>self.expect_word("int")?,Token::Punct(':')=>self.expect_word("int")?,_=>return Err("E_MINI_PARSE: expected return type".into())}
+            self.expect_punct('{')?;
+            while self.starts_local_decl(){self.parse_local_decl()?;}
+            self.expect_word("return")?;
+            let result=self.parse_expr(0)?;
+            self.expect_punct(';')?;self.expect_punct('}')?;
+            functions.push(FunctionDecl{name,params:self.params.clone(),locals:self.locals.clone(),result});
+        }
+        let entry=functions.iter().position(|f|f.name=="main").ok_or("E_MINI_PARSE: missing main function")?;
+        Ok(Program{functions,entry})
+    }
+    fn starts_local_decl(&self)->bool{matches!(self.peek(),Some(Token::Word(w)) if w=="int"||w=="const")}
+    fn parse_local_decl(&mut self)->Result<(),String>{
+        let is_const=if matches!(self.peek(),Some(Token::Word(w)) if w=="const"){self.at+=1;true}else{false};
+        self.expect_word("int")?;
+        let name=match self.take()?{Token::Word(n)=>n,_=>return Err("E_MINI_PARSE: expected local name".into())};
+        if self.locals.len()>=MAX_LOCALS||self.params.contains(&name)||self.locals.iter().any(|l|l.name==name){return Err(format!("E_MINI_PARSE: duplicate or excessive local {name}"));}
+        self.expect_punct('=')?;
+        let initializer=self.parse_expr(0)?;
+        self.expect_punct(';')?;
+        self.locals.push(LocalDecl{name,initializer,is_const});Ok(())
+    }
+    fn resolve_name(&self,name:&str)->Option<Expr>{
+        self.locals.iter().position(|l|l.name==name).map(Expr::Local)
+            .or_else(||self.params.iter().position(|p|p==name).map(Expr::Param))
+    }
+    fn parse_expr(&mut self,min_bp:u8)->Result<Expr,String>{
+        self.depth+=1;if self.depth>MAX_DEPTH{self.depth-=1;return Err("E_MINI_PARSE: expression depth exceeded".into());}
+        let parsed=(||{
+            let mut lhs=self.parse_primary()?;
+            loop{
+                let Some(Token::Punct(ch))=self.peek() else{break};
+                let(op,l,r)=match *ch{'='=>break,'+'=> (Op::Add,10,11),'-'=>(Op::Sub,10,11),'*'=>(Op::Mul,20,21),'/'=>(Op::Div,20,21),_=>break};
+                if l<min_bp{break;}self.at+=1;let rhs=self.parse_expr(r)?;
+                lhs=Expr::Binary(op,Box::new(lhs),Box::new(rhs));
+            }Ok(lhs)
+        })();
+        self.depth-=1;parsed
+    }
+    fn parse_primary(&mut self)->Result<Expr,String>{
+        match self.take()?{
+            Token::Number(s)=>Ok(Expr::Literal(parse_positive(&s)?)),
+            Token::Word(name)=>{
+                if matches!(self.peek(),Some(Token::Punct('('))){
+                    self.at+=1;let mut args=Vec::new();
+                    if !matches!(self.peek(),Some(Token::Punct(')'))){
+                        loop{args.push(self.parse_expr(0)?);match self.peek(){Some(Token::Punct(','))=>self.at+=1,Some(Token::Punct(')'))=>break,_=>return Err("E_MINI_PARSE: expected call comma or )".into())}}
+                    }
+                    self.expect_punct(')')?;Ok(Expr::Call(name,args))
+                }else{
+                    self.resolve_name(&name).ok_or_else(||format!("E_MINI_PARSE: unknown identifier {name}"))
+                }
+            }
+            Token::Punct('-')=>{
+                if let Some(Token::Number(s))=self.peek(){
+                    let mag=parse_magnitude(s)?;self.at+=1;
+                    if mag==1_u64<<63{return Ok(Expr::Literal(i64::MIN));}
+                    if mag<=i64::MAX as u64{return Ok(Expr::Literal(-(mag as i64)));}
+                    return Err("E_MINI_PARSE: integer literal out of range".into());
+                }
+                if self.depth>=MAX_DEPTH{return Err("E_MINI_PARSE: expression depth exceeded".into());}
+                self.depth+=1;let inner=self.parse_primary();self.depth-=1;Ok(Expr::Neg(Box::new(inner?)))
+            }
+            Token::Punct('(')=>{let e=self.parse_expr(0)?;self.expect_punct(')')?;Ok(e)}
+            _=>Err("E_MINI_PARSE: expected integer expression".into())
+        }
+    }
+}
+fn parse_magnitude(s:&str)->Result<u64,String>{
+    let b=s.as_bytes();
+    if b.is_empty()||b[0]==b'_'||b[b.len()-1]==b'_'||b.windows(2).any(|w|w==b"__")||
+       b.iter().enumerate().any(|(i,x)|*x==b'_'&&(i==0||i+1==b.len()||!b[i-1].is_ascii_digit()||!b[i+1].is_ascii_digit())){
+        return Err("E_MINI_PARSE: invalid integer separator".into());
+    }
+    s.replace('_',"").parse::<u64>().map_err(|_|"E_MINI_PARSE: integer literal out of range".into())
+}
+fn parse_positive(s:&str)->Result<i64,String>{i64::try_from(parse_magnitude(s)?).map_err(|_|"E_MINI_PARSE: positive integer out of range".into())}
+pub fn parse_program(source:&str)->Result<Program,String>{Parser::new(source)?.parse_program()}
+
+#[cfg(test)]
+mod tests{
+ use super::*;
+ #[test] fn parses_multiple_pure_functions_and_calls(){
+  let p=parse_program("pub fnc inc(x: int): int { return x + 1; } pub fnc main(): int { return inc(41); }").unwrap();
+  assert_eq!(p.functions.len(),2);assert_eq!(p.entry,1);
+  assert!(matches!(p.functions[1].result,Expr::Call(ref n,_) if n=="inc"));
+ }
+ #[test] fn rejects_duplicate_and_malformed_functions(){
+  assert!(parse_program("fnc main(): int { return 0; } fnc main(): int { return 1; }").is_err());
+  assert!(parse_program("fnc helper(x: bool): int { return 1; } fnc main(): int { return 0; }").is_err());
+  assert!(parse_program("fnc main(): int { return unknown(1); }").is_ok()); // name is validated in typed HIR
+ }
+ #[test] fn preserves_local_rules(){
+  assert!(parse_program("pub fnc main(): int { int x = 1; return x; }").is_ok());
+  assert!(parse_program("pub fnc main(): int { int x = y; int y = 2; return x; }").is_err());
+  assert!(parse_program("define actor A as end").is_err());
+ }
+}
