@@ -10,7 +10,6 @@ pub enum Instruction {
     SubChecked,
     MulChecked,
     DivChecked,
-    RemChecked,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +26,7 @@ pub fn lower(hir: &hir::Program) -> Result<Program, String> {
     }
     let mut instructions = Vec::new();
     emit_expr(&hir.result, hir.parameter_names.len(), &mut instructions)?;
+    instructions = fold_constants(&instructions)?;
     let max_stack = verify_stack(&instructions, hir.parameter_names.len())?;
     Ok(Program {
         parameter_count: hir.parameter_names.len(),
@@ -53,12 +53,58 @@ fn emit_expr(e: &Expr, params: usize, out: &mut Vec<Instruction>) -> Result<(), 
                 BinaryOp::Sub => Instruction::SubChecked,
                 BinaryOp::Mul => Instruction::MulChecked,
                 BinaryOp::Div => Instruction::DivChecked,
-                BinaryOp::Rem => Instruction::RemChecked,
             });
         }
     }
     if out.len() > 1024 { return Err("E_MINI_MIR: instruction budget exceeded".into()); }
     Ok(())
+}
+
+
+/// Eagerly fold literal subexpressions with checked signed-i64 semantics.
+pub fn fold_constants(code: &[Instruction]) -> Result<Vec<Instruction>, String> {
+    let mut stack: Vec<(Vec<Instruction>, Option<i64>)> = Vec::new();
+    for instruction in code {
+        match *instruction {
+            Instruction::ConstI64(value) => stack.push((vec![*instruction], Some(value))),
+            Instruction::LoadParameter(_) => stack.push((vec![*instruction], None)),
+            Instruction::NegChecked => {
+                let (mut prefix, value) = stack.pop().ok_or("E_MINI_MIR: fold stack underflow")?;
+                if let Some(value) = value {
+                    let folded = value.checked_neg().ok_or("E_MINI_MIR: constant negation overflow")?;
+                    prefix.clear();
+                    prefix.push(Instruction::ConstI64(folded));
+                    stack.push((prefix, Some(folded)));
+                } else {
+                    prefix.push(Instruction::NegChecked);
+                    stack.push((prefix, None));
+                }
+            }
+            Instruction::AddChecked | Instruction::SubChecked | Instruction::MulChecked | Instruction::DivChecked => {
+                let (right_code, right) = stack.pop().ok_or("E_MINI_MIR: fold stack underflow")?;
+                let (mut left_code, left) = stack.pop().ok_or("E_MINI_MIR: fold stack underflow")?;
+                if let (Some(a), Some(b)) = (left, right) {
+                    let folded = match instruction {
+                        Instruction::AddChecked => a.checked_add(b).ok_or("E_MINI_MIR: constant addition overflow")?,
+                        Instruction::SubChecked => a.checked_sub(b).ok_or("E_MINI_MIR: constant subtraction overflow")?,
+                        Instruction::MulChecked => a.checked_mul(b).ok_or("E_MINI_MIR: constant multiplication overflow")?,
+                        Instruction::DivChecked if b == 0 => return Err("E_MINI_MIR: constant division by zero".into()),
+                        Instruction::DivChecked => a.checked_div(b).ok_or("E_MINI_MIR: constant division overflow")?,
+                        _ => unreachable!(),
+                    };
+                    left_code.clear();
+                    left_code.push(Instruction::ConstI64(folded));
+                    stack.push((left_code, Some(folded)));
+                } else {
+                    left_code.extend(right_code);
+                    left_code.push(*instruction);
+                    stack.push((left_code, None));
+                }
+            }
+        }
+    }
+    if stack.len() != 1 { return Err("E_MINI_MIR: malformed folding stack".into()); }
+    Ok(stack.pop().unwrap().0)
 }
 
 /// Validate stack effects independently of the frontend and return maximum depth.
@@ -76,7 +122,7 @@ pub fn verify_stack(code: &[Instruction], params: usize) -> Result<usize, String
                 if height < 1 { return Err("E_MINI_MIR: stack underflow".into()); }
             }
             Instruction::AddChecked | Instruction::SubChecked | Instruction::MulChecked
-            | Instruction::DivChecked | Instruction::RemChecked => {
+            | Instruction::DivChecked => {
                 if height < 2 { return Err("E_MINI_MIR: stack underflow".into()); }
                 height -= 1;
             }
@@ -107,6 +153,23 @@ mod tests {
         assert_eq!(mir.max_stack, 3);
         assert_eq!(verify_stack(&mir.instructions, 2), Ok(3));
     }
+    #[test]
+    fn constant_overflow_is_rejected_before_codegen() {
+        let ast = expr::parse_program("pub fnc main(): int { return 2 + 3 * 4; }").unwrap();
+        let typed = hir::lower(&ast).unwrap();
+        let lowered = lower(&typed).unwrap();
+        assert_eq!(lowered.instructions, [Instruction::ConstI64(14)]);
+        for source in [
+            "pub fnc main(): int { return 9223372036854775807 + 1; }",
+            "pub fnc main(): int { return -9223372036854775808 - 1; }",
+            "pub fnc main(): int { return 3037000500 * 3037000500; }",
+        ] {
+            let ast = expr::parse_program(source).unwrap();
+            let typed = hir::lower(&ast).unwrap();
+            assert!(lower(&typed).is_err(), "{}", source);
+        }
+    }
+
     #[test]
     fn rejects_malformed_stack_programs() {
         assert!(verify_stack(&[Instruction::AddChecked], 0).is_err());

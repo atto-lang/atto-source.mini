@@ -33,6 +33,7 @@ jobs:
           set -euo pipefail
           bash -n ci/audit_profile.sh ci/test_stage0.sh
           python3 -m json.tool tests/differential/corpus.json > /dev/null
+          python3 -m json.tool tests/conformance/atto-scalar-v1/manifest.json > /dev/null
           grep -q 'NoDoubleDestroy' verification/tla/ResourceLifecycle.tla
           grep -q 'check-sat' verification/smt/checked_add_i64.smt2
           grep -q 'check-sat' verification/smt/checked_mul_i64.smt2

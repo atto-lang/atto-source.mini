@@ -80,7 +80,7 @@ fn emit(program: &mir::Program) -> Result<Vec<u8>, String> {
                 b.seal_block(ok);
                 values.push(result);
             }
-            I::DivChecked | I::RemChecked => {
+            I::DivChecked => {
                 let right = values.pop().ok_or("E_MINI_INTERNAL: MIR stack underflow")?;
                 let left = values.pop().ok_or("E_MINI_INTERNAL: MIR stack underflow")?;
                 let zero = b.ins().iconst(types::I64, 0);
@@ -91,26 +91,12 @@ fn emit(program: &mir::Program) -> Result<Vec<u8>, String> {
                 b.seal_block(nonzero);
                 let min = b.ins().icmp_imm_s(IntCC::Equal, left, i64::MIN);
                 let minus_one = b.ins().icmp_imm_s(IntCC::Equal, right, -1);
-                let special = b.ins().band(min, minus_one);
-                if matches!(ins, I::DivChecked) {
-                    let safe = b.create_block();
-                    b.ins().brif(special, overflow_block, &[], safe, &[]);
-                    b.switch_to_block(safe);
-                    b.seal_block(safe);
-                    values.push(b.ins().sdiv(left, right));
-                } else {
-                    let normal = b.create_block();
-                    let done = b.create_block();
-                    b.append_block_param(done, types::I64);
-                    b.ins().brif(special, done, &[BlockArg::Value(zero)], normal, &[]);
-                    b.switch_to_block(normal);
-                    b.seal_block(normal);
-                    let rem = b.ins().srem(left, right);
-                    b.ins().jump(done, &[BlockArg::Value(rem)]);
-                    b.switch_to_block(done);
-                    b.seal_block(done);
-                    values.push(b.block_params(done)[0]);
-                }
+                let overflow = b.ins().band(min, minus_one);
+                let safe = b.create_block();
+                b.ins().brif(overflow, overflow_block, &[], safe, &[]);
+                b.switch_to_block(safe);
+                b.seal_block(safe);
+                values.push(b.ins().sdiv(left, right));
             }
         }
     }

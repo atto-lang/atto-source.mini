@@ -7,7 +7,7 @@ const MAX_PARAMS: usize = 4;
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Token { Word(String), Number(String), Punct(char), Arrow }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Op { Add, Sub, Mul, Div, Rem }
+pub enum Op { Add, Sub, Mul, Div }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Expr {
     Literal(i64),
@@ -50,7 +50,7 @@ impl Parser {
                     tokens.push(Token::Number(source[start..i].to_owned()));
                 }
                 b'-' if bytes.get(i + 1) == Some(&b'>') => { i += 2; tokens.push(Token::Arrow); }
-                b'+' | b'-' | b'*' | b'/' | b'%' | b'(' | b')' | b'{' | b'}' | b';' | b':' | b',' => {
+                b'+' | b'-' | b'*' | b'/' | b'(' | b')' | b'{' | b'}' | b';' | b':' | b',' => {
                     i += 1;
                     tokens.push(Token::Punct(bytes[start] as char));
                 }
@@ -83,20 +83,30 @@ impl Parser {
         }
     }
     fn parse_program(mut self) -> Result<Program, String> {
+        // Canonical scalar entry syntax is pub fnc main(): int.
+        if matches!(self.peek(), Some(Token::Word(word)) if word == "pub") { self.at += 1; }
         self.expect_word("fnc")?;
         self.expect_word("main")?;
         self.expect_punct('(')?;
         if !matches!(self.peek(), Some(Token::Punct(')'))) {
             loop {
-                let name = match self.take()? {
+                let first = match self.take()? {
                     Token::Word(n) => n,
-                    _ => return Err("E_MINI_STAGE2: expected parameter name".into()),
+                    _ => return Err("E_MINI_STAGE2: expected parameter or type".into()),
+                };
+                let name = if first == "int" {
+                    match self.take()? {
+                        Token::Word(n) => n,
+                        _ => return Err("E_MINI_STAGE2: expected type-first parameter name".into()),
+                    }
+                } else {
+                    self.expect_punct(':')?;
+                    self.expect_word("int")?;
+                    first
                 };
                 if self.params.len() >= MAX_PARAMS || self.params.contains(&name) {
                     return Err("E_MINI_STAGE2: duplicate or excessive parameters".into());
                 }
-                self.expect_punct(':')?;
-                self.expect_word("int")?;
                 self.params.push(name);
                 match self.peek() {
                     Some(Token::Punct(',')) => { self.at += 1; }
@@ -107,18 +117,16 @@ impl Parser {
         }
         self.expect_punct(')')?;
         match self.take()? {
-            Token::Arrow => (),
-            _ => return Err("E_MINI_STAGE2: expected arrow".into()),
+            Token::Arrow => self.expect_word("int")?,
+            Token::Punct(':') => self.expect_word("int")?,
+            _ => return Err("E_MINI_STAGE2: expected return type separator".into()),
         }
-        self.expect_word("int")?;
         self.expect_punct('{')?;
         self.expect_word("return")?;
         let result = self.parse_expr(0)?;
         self.expect_punct(';')?;
         self.expect_punct('}')?;
-        if self.at != self.tokens.len() {
-            return Err("E_MINI_STAGE2: trailing source".into());
-        }
+        if self.at != self.tokens.len() { return Err("E_MINI_STAGE2: trailing source".into()); }
         Ok(Program { params: self.params, result })
     }
 
@@ -137,7 +145,6 @@ impl Parser {
                     '-' => (Op::Sub, 10, 11),
                     '*' => (Op::Mul, 20, 21),
                     '/' => (Op::Div, 20, 21),
-                    '%' => (Op::Rem, 20, 21),
                     _ => break,
                 };
                 if left_bp < min_bp { break; }
@@ -217,11 +224,6 @@ fn eval(expr: &Expr) -> Result<i64, String> {
                     if right == 0 { return Err("E_MINI_STAGE2: division by zero".into()); }
                     checked(left.checked_div(right), "division overflow")
                 }
-                Op::Rem => {
-                    if right == 0 { return Err("E_MINI_STAGE2: remainder by zero".into()); }
-                    if left == i64::MIN && right == -1 { Ok(0) }
-                    else { checked(left.checked_rem(right), "remainder overflow") }
-                }
             }
         }
     }
@@ -268,8 +270,6 @@ mod tests {
         assert!(compile("3037000500 * 3037000500").is_err());
         assert!(compile("-(-9223372036854775808)").is_err());
         assert!(compile("1 / 0").unwrap_err().contains("division by zero"));
-        assert!(compile("1 % 0").unwrap_err().contains("remainder by zero"));
-        assert_eq!(compile("-9223372036854775808 % -1"), Ok(0));
         assert!(compile("-9223372036854775808 / -1").is_err());
     }
     #[test]
@@ -293,6 +293,7 @@ mod tests {
             "fnc main() -> int { return eval(1); }",
             "fnc main() -> int { return 1 << 2; }",
             "fnc main() -> int { return 1 ** 2; }",
+            "pub fnc main(): int { return 5 % 2; }",
         ] { assert!(parse_program(source).is_err(), "{}", source); }
     }
     #[test]

@@ -32,12 +32,12 @@ ld -static -z noexecstack -o "$tmp/submul_guest" "$tmp/submul_start.o" "$tmp/sub
 set +e; "$tmp/submul_guest"; actual=$?; set -e
 test "$actual" = 0
 
-# Successful runtime signed division and remainder.
-printf 'fnc main(a:int,b:int)->int{return a/b+a%%b;}\n' > "$tmp/divrem.atto"
-"$compiler" emit-object < "$tmp/divrem.atto" > "$tmp/divrem.o"
-cc -c runtime/linux_x86_64_test_divrem.S -o "$tmp/divrem_start.o"
-ld -static -z noexecstack -o "$tmp/divrem_guest" "$tmp/divrem_start.o" "$tmp/divrem.o"
-set +e; "$tmp/divrem_guest"; actual=$?; set -e
+# Successful runtime signed division.
+printf 'fnc main(a:int,b:int)->int{return a/b;}\n' > "$tmp/divsuccess.atto"
+"$compiler" emit-object < "$tmp/divsuccess.atto" > "$tmp/divsuccess.o"
+cc -c runtime/linux_x86_64_test_div_success.S -o "$tmp/divsuccess_start.o"
+ld -static -z noexecstack -o "$tmp/divsuccess_guest" "$tmp/divsuccess_start.o" "$tmp/divsuccess.o"
+set +e; "$tmp/divsuccess_guest"; actual=$?; set -e
 test "$actual" = 0
 
 # Runtime-variable multiplication overflow must not publish a partial result.
@@ -48,14 +48,6 @@ ld -static -z noexecstack -o "$tmp/mul_guest" "$tmp/mul_start.o" "$tmp/mul.o"
 set +e; "$tmp/mul_guest"; actual=$?; set -e
 test "$actual" = 0
 
-# MIN % -1 is the defined zero remainder and must not execute trapping srem.
-printf 'fnc main(a:int,b:int)->int{return a%%b;}\n' > "$tmp/rem.atto"
-"$compiler" emit-object < "$tmp/rem.atto" > "$tmp/rem.o"
-cc -c runtime/linux_x86_64_test_rem.S -o "$tmp/rem_start.o"
-ld -static -z noexecstack -o "$tmp/rem_guest" "$tmp/rem_start.o" "$tmp/rem.o"
-set +e; "$tmp/rem_guest"; actual=$?; set -e
-test "$actual" = 0
-
 # Zero-parameter source still uses the checked-result ABI and is a real native process.
 printf 'fnc main()->int{return 2+3*4;}\n' > "$tmp/const.atto"
 "$compiler" emit-object < "$tmp/const.atto" > "$tmp/const.o"
@@ -64,6 +56,27 @@ ld -static -z noexecstack -o "$tmp/const_guest" "$tmp/const_start.o" "$tmp/const
 test -z "$(nm -u "$tmp/const_guest")"
 set +e; "$tmp/const_guest"; actual=$?; set -e
 test "$actual" = 14
+
+# Hash-pinned canonical scalar subset from atto-common-source.
+run_contract_case() {
+  local fixture="$1" expected="$2"
+  "$compiler" emit-object < "$fixture" > "$tmp/contract.o"
+  cc -c runtime/linux_x86_64_start.S -o "$tmp/contract_start.o"
+  ld -static -z noexecstack -o "$tmp/contract_guest" "$tmp/contract_start.o" "$tmp/contract.o"
+  set +e; "$tmp/contract_guest"; local actual=$?; set -e
+  test "$actual" = "$expected"
+}
+run_contract_case tests/conformance/atto-scalar-v1/canonical-add.atto 42
+run_contract_case tests/conformance/atto-scalar-v1/precedence.atto 14
+run_contract_case tests/conformance/atto-scalar-v1/parentheses.atto 20
+run_contract_case tests/conformance/atto-scalar-v1/signed-minimum.atto 0
+run_contract_case tests/conformance/atto-scalar-v1/signed-max-minus-one.atto 254
+for fixture in checked-add-overflow checked-sub-overflow checked-mul-overflow; do
+  if "$compiler" emit-object < "tests/conformance/atto-scalar-v1/$fixture.atto" > "$tmp/contract-rejected.o" 2> "$tmp/contract-error"; then
+    echo "canonical overflow fixture unexpectedly compiled: $fixture" >&2; exit 1
+  fi
+  test ! -s "$tmp/contract-rejected.o"
+done
 
 # Fail closed: malformed, unsupported or oversized input emits no object.
 for source in \

@@ -5,7 +5,7 @@ use crate::expr::{self, Expr as AstExpr, Op as AstOp};
 pub enum Type { I64 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BinaryOp { Add, Sub, Mul, Div, Rem }
+pub enum BinaryOp { Add, Sub, Mul, Div }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExprKind {
@@ -51,7 +51,6 @@ fn lower_expr(ast: &AstExpr, params: usize, depth: usize, nodes: &mut usize) -> 
                 AstOp::Sub => BinaryOp::Sub,
                 AstOp::Mul => BinaryOp::Mul,
                 AstOp::Div => BinaryOp::Div,
-                AstOp::Rem => BinaryOp::Rem,
             };
             ExprKind::Binary(
                 op,
