@@ -40,9 +40,14 @@ ld -static -z noexecstack -o "$tmp/rem_guest" "$tmp/rem_start.o" "$tmp/rem.o"
 set +e; "$tmp/rem_guest"; actual=$?; set -e
 test "$actual" = 0
 
-# Compile-time constant profile still emits an object through the zero-argument function ABI.
+# Zero-parameter source still uses the checked-result ABI and is a real native process.
 printf 'fnc main()->int{return 2+3*4;}\n' > "$tmp/const.atto"
 "$compiler" emit-object < "$tmp/const.atto" > "$tmp/const.o"
+cc -c runtime/linux_x86_64_start.S -o "$tmp/const_start.o"
+ld -static -z noexecstack -o "$tmp/const_guest" "$tmp/const_start.o" "$tmp/const.o"
+test -z "$(nm -u "$tmp/const_guest")"
+set +e; "$tmp/const_guest"; actual=$?; set -e
+test "$actual" = 14
 
 # Fail closed: malformed, unsupported or oversized input emits no object.
 for source in \
