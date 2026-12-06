@@ -102,6 +102,11 @@ mod tests {
         assert!(matches!(hir.result.kind, ExprKind::Local(1)));
     }
     #[test]
+    fn const_locals_reject_runtime_dependent_initializers() {
+        let ast = expr::parse_program("pub fnc main(int p): int { const int x = p; return x; }").unwrap();
+        assert!(lower(&ast).unwrap_err().contains("compile-time constant"));
+    }
+    #[test]
     fn rejects_forged_parameter_and_local_indices() {
         let forged = expr::Program { params: vec!["a".into()], locals: vec![], result: AstExpr::Param(1) };
         assert!(lower(&forged).unwrap_err().contains("parameter index"));

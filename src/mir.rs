@@ -205,7 +205,7 @@ mod tests {
             Instruction::ConstI64(42),Instruction::StoreLocal(1),
             Instruction::ConstI64(42)
         ]);
-        assert_eq!(verify_stack(&mir.instructions,0,2),Ok(1));
+        assert_eq!(verify_stack(&p.instructions,0,2),Ok(1));
     }
 
     #[test]
