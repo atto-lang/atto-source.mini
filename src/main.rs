@@ -1,7 +1,8 @@
 //! Stage 2: runtime-parameter checked i64 expressions -> Cranelift object.
 #![forbid(unsafe_code)]
 mod expr;
-use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlags, types};
+use cranelift_codegen::ir::BlockArg;
+use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlagsData, types};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
@@ -20,13 +21,15 @@ fn emit(program: &expr::Program) -> Result<Vec<u8>, String> {
     }
     let mut flags = settings::builder();
     flags.set("is_pic", "true").map_err(|e| e.to_string())?;
-    let isa = cranelift_native::builder()?.finish(settings::Flags::new(flags))?;
-    let mut module = ObjectModule::new(ObjectBuilder::new(isa, "atto_mini", default_libcall_names())?);
+    let isa = cranelift_native::builder().map_err(|e| e.to_string())?
+        .finish(settings::Flags::new(flags)).map_err(|e| e.to_string())?;
+    let builder = ObjectBuilder::new(isa, "atto_mini", default_libcall_names()).map_err(|e| e.to_string())?;
+    let mut module = ObjectModule::new(builder);
     let mut sig = module.make_signature();
     for _ in &program.params { sig.params.push(AbiParam::new(types::I64)); }
     sig.params.push(AbiParam::new(module.target_config().pointer_type()));
     sig.returns.push(AbiParam::new(types::I32));
-    let id = module.declare_function("atto_mini_eval", Linkage::Export, &sig)?;
+    let id = module.declare_function("atto_mini_eval", Linkage::Export, &sig).map_err(|e| e.to_string())?;
     let mut ctx = module.make_context();
     ctx.func.signature = sig;
     let mut fb = FunctionBuilderContext::new();
@@ -86,8 +89,8 @@ fn emit(program: &expr::Program) -> Result<Vec<u8>, String> {
                         b.ins().brif(is_zero, zero_block, &[], nonzero, &[]);
                         b.switch_to_block(nonzero);
                         b.seal_block(nonzero);
-                        let min = b.ins().icmp_imm(IntCC::Equal, a, i64::MIN);
-                        let minus_one = b.ins().icmp_imm(IntCC::Equal, c, -1);
+                        let min = b.ins().icmp_imm_s(IntCC::Equal, a, i64::MIN);
+                        let minus_one = b.ins().icmp_imm_s(IntCC::Equal, c, -1);
                         let bad = b.ins().band(min, minus_one);
                         let safe = b.create_block();
                         if matches!(op, Op::Div) {
@@ -97,7 +100,7 @@ fn emit(program: &expr::Program) -> Result<Vec<u8>, String> {
                             let normal = b.create_block();
                             let done = b.create_block();
                             b.append_block_param(done, types::I64);
-                            b.ins().brif(bad, done, &[cranelift_codegen::ir::BlockArg::Value(zero)], normal, &[]);
+                            b.ins().brif(bad, done, &[BlockArg::Value(zero)], normal, &[]);
                             b.switch_to_block(normal);
                             b.seal_block(normal);
                             let rem = b.ins().srem(a, c);
@@ -117,7 +120,7 @@ fn emit(program: &expr::Program) -> Result<Vec<u8>, String> {
     }
 
     let value = lower(&program.result, &mut b, &args[..args.len()-1], overflow_block, zero_block)?;
-    b.ins().store(MemFlags::new(), value, out_ptr, 0);
+    b.ins().store(MemFlagsData::new(), value, out_ptr, 0);
     let ok_status = b.ins().iconst(types::I32, STATUS_OK as i64);
     b.ins().return_(&[ok_status]);
 
@@ -131,7 +134,7 @@ fn emit(program: &expr::Program) -> Result<Vec<u8>, String> {
     b.seal_all_blocks();
     b.finalize(module.target_config());
     cranelift_codegen::verify_function(&ctx.func, module.isa()).map_err(|e| format!("CLIF verification failed: {e}"))?;
-    module.define_function(id, &mut ctx)?;
+    module.define_function(id, &mut ctx).map_err(|e| e.to_string())?;
     module.finish().emit().map_err(|e| e.to_string())
 }
 
