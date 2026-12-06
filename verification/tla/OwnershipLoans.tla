@@ -56,11 +56,16 @@ TypeOK ==
   /\ loanKind \in [Loans -> {"None","Shared","Mutable"}]
 NoMutableAlias ==
   \A o \in Owners : Cardinality({l \in active : loanOwner[l] = o /\ loanKind[l] = "Mutable"}) <= 1
+MutableExcludesShared ==
+  \A o \in Owners :
+    (\E m \in active : loanOwner[m] = o /\ loanKind[m] = "Mutable") =>
+      Cardinality({l \in active : loanOwner[l] = o}) = 1
 MovedOrDroppedUnloaned ==
   \A o \in Owners : state[o] \in {"Moved","Dropped","Uninitialized"} =>
     ~\E l \in active : loanOwner[l] = o
 Spec == Init /\ [][Next]_vars
 THEOREM Spec => []TypeOK
 THEOREM Spec => []NoMutableAlias
+THEOREM Spec => []MutableExcludesShared
 THEOREM Spec => []MovedOrDroppedUnloaned
 =======================================================
