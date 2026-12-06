@@ -3,26 +3,38 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: mini-quality-\${{ github.event.pull_request.head.sha || github.sha }}
+  cancel-in-progress: true
 jobs:
   rust-quality:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          ref: \${{ github.event.pull_request.head.sha || github.sha }}
       - name: Verify exact checkout and toolchain
         env:
-          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+          EXPECTED: \${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED"
           test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
           rustc -Vv
           cargo -V
+          python3 --version
+      - name: Validate checked-in static fixtures
+        run: |
+          set -euo pipefail
+          bash -n ci/audit_profile.sh ci/test_stage0.sh
+          python3 -m json.tool tests/differential/corpus.json > /dev/null
+          grep -q 'NoDoubleDestroy' verification/tla/ResourceLifecycle.tla
+          grep -q 'check-sat' verification/smt/checked_add_i64.smt2
       - name: Install standard Rust quality components
         run: rustup component add rustfmt clippy
       - name: Format
@@ -35,5 +47,5 @@ jobs:
       - name: Unit tests and lint
         run: |
           set -euo pipefail
-          cargo test
-          cargo clippy --all-targets -- -D warnings
+          cargo test --locked
+          cargo clippy --locked --all-targets -- -D warnings
