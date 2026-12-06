@@ -59,8 +59,8 @@ pub fn fold_constants(code:&[Instruction],local_count:usize)->Result<Vec<Instruc
     output.append(&mut prefix);output.push(*ins);local_values[i]=value;initialized[i]=true;
    }
    Instruction::Call{function,argc}=>{
-    if stack.len()<argc{return Err("E_MINI_MIR: call argument stack underflow".into());}
-    let mut args=stack.split_off(stack.len()-argc);let mut prefix=Vec::new();
+    if stack.len()<*argc{return Err("E_MINI_MIR: call argument stack underflow".into());}
+    let mut args=stack.split_off(stack.len()-*argc);let mut prefix=Vec::new();
     for(code,_)in args.drain(..){prefix.extend(code);}
     prefix.push(Instruction::Call{function,argc});stack.push((prefix,None));
    }
@@ -102,7 +102,7 @@ pub fn verify_stack(code:&[Instruction],params:usize,locals:usize,arities:&[usiz
     let expected=*arities.get(*function).ok_or("E_MINI_MIR: call target out of range")?;
     if expected!=*argc{return Err("E_MINI_MIR: call arity mismatch".into());}
     if height<*argc{return Err("E_MINI_MIR: call stack underflow".into());}
-    height=height-argc+1;
+    height=height-*argc+1;
    }
    Instruction::NegChecked=>if height<1{return Err("E_MINI_MIR: stack underflow".into());},
    Instruction::AddChecked|Instruction::SubChecked|Instruction::MulChecked|Instruction::DivChecked=>{if height<2{return Err("E_MINI_MIR: stack underflow".into());}height-=1;}

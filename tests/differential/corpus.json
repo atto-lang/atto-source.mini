@@ -99,6 +99,34 @@
       "source": "pub fnc main(int p): int { const int x = p; return x; }",
       "expected": "compile_error_before_object",
       "execution_status": "not_executed"
+    },
+    {
+      "id": "stage4-pure-direct-call",
+      "profile": "mini-stage4",
+      "source": "pub fnc inc(x: int): int { return x + 1; } pub fnc main(): int { return inc(41); }",
+      "expected": "native_exit=42",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage4-reject-unknown-call",
+      "profile": "mini-stage4",
+      "source": "pub fnc main(): int { return missing(1); }",
+      "expected": "compile_error_before_object",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage4-reject-wrong-arity",
+      "profile": "mini-stage4",
+      "source": "pub fnc inc(x:int):int{return x;} pub fnc main():int{return inc();}",
+      "expected": "compile_error_before_object",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage4-reject-recursion",
+      "profile": "mini-stage4",
+      "source": "pub fnc f():int{return g();} pub fnc g():int{return f();} pub fnc main():int{return f();}",
+      "expected": "compile_error_before_object",
+      "execution_status": "not_executed"
     }
   ],
   "note": "This corpus records intended checks. It is not a conformance certification."

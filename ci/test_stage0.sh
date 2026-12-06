@@ -75,6 +75,8 @@ set +e; "$tmp/locals_guest"; actual=$?; set -e
 test "$actual" = 42
 
 run_contract_case tests/conformance/atto-scalar-v1/type-first-readonly.atto 42
+run_contract_case tests/conformance/atto-scalar-v1/pure-call.atto 42
+run_contract_case tests/conformance/atto-scalar-v1/type-first-parameter.atto 42
 
 # Hash-pinned canonical scalar subset from atto-common-source.
 run_contract_case tests/conformance/atto-scalar-v1/canonical-add.atto 42
@@ -101,6 +103,9 @@ for source in \
   'fnc main(a:int,a:int)->int{return a;}' \
   'fnc main(a:int,b:int,c:int,d:int,e:int)->int{return a;}' \
   'fnc main(a:int,b:int)->int{return a/0;}' \
+  'fnc inc(x:int):int{return x;} fnc main():int{return missing(1);}' \
+  'fnc inc(x:int):int{return x;} fnc main():int{return inc();}' \
+  'fnc f():int{return g();} fnc g():int{return f();} fnc main():int{return f();}' \
   'pub fnc main(int p): int { const int x = p; return x; }' \
   'pub fnc main(): int { int x = y; int y = 2; return x; }' \
   'pub fnc main(): int { int x = x + 1; return x; }' \
