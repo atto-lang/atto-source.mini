@@ -78,6 +78,23 @@ run_contract_case tests/conformance/atto-scalar-v1/type-first-readonly.atto 42
 run_contract_case tests/conformance/atto-scalar-v1/pure-call.atto 42
 run_contract_case tests/conformance/atto-scalar-v1/type-first-parameter.atto 42
 
+# Real two-argument native helper call.
+printf 'pub fnc sum(x:int,y:int):int{return x+y;} pub fnc main():int{return sum(20,22);}\n' > "$tmp/call2.atto"
+"$compiler" emit-object < "$tmp/call2.atto" > "$tmp/call2.o"
+cc -c runtime/linux_x86_64_start.S -o "$tmp/call2_start.o"
+ld -static -z noexecstack -o "$tmp/call2_guest" "$tmp/call2_start.o" "$tmp/call2.o"
+set +e; "$tmp/call2_guest"; actual=$?; set -e
+test "$actual" = 42
+
+# A checked arithmetic failure in a callee must propagate through the caller.
+printf 'pub fnc bump(x:int):int{return x+1;} pub fnc main():int{return bump(9223372036854775807);}\n' > "$tmp/callfail.atto"
+"$compiler" emit-object < "$tmp/callfail.atto" > "$tmp/callfail.o"
+cc -c runtime/linux_x86_64_start.S -o "$tmp/callfail_start.o"
+ld -static -z noexecstack -o "$tmp/callfail_guest" "$tmp/callfail_start.o" "$tmp/callfail.o"
+set +e; "$tmp/callfail_guest"; actual=$?; set -e
+test "$actual" = 99
+
+
 # Hash-pinned canonical scalar subset from atto-common-source.
 run_contract_case tests/conformance/atto-scalar-v1/canonical-add.atto 42
 run_contract_case tests/conformance/atto-scalar-v1/precedence.atto 14
@@ -116,4 +133,4 @@ for source in \
   fi
   test ! -s "$tmp/rejected.o"
 done
-echo 'STAGE3_TYPED_LOCALS_AOT_PASS'
+echo 'STAGE4_PURE_CALL_AOT_PASS'

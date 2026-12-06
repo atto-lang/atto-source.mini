@@ -127,6 +127,20 @@
       "source": "pub fnc f():int{return g();} pub fnc g():int{return f();} pub fnc main():int{return f();}",
       "expected": "compile_error_before_object",
       "execution_status": "not_executed"
+    },
+    {
+      "id": "stage4-two-arg-helper-call",
+      "profile": "mini-stage4",
+      "source": "pub fnc sum(x:int,y:int):int{return x+y;} pub fnc main():int{return sum(20,22);}",
+      "expected": "native_exit=42",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage4-propagate-helper-overflow",
+      "profile": "mini-stage4",
+      "source": "pub fnc bump(x:int):int{return x+1;} pub fnc main():int{return bump(9223372036854775807);}",
+      "expected": "native_exit=99 (status=overflow propagated)",
+      "execution_status": "not_executed"
     }
   ],
   "note": "This corpus records intended checks. It is not a conformance certification."
