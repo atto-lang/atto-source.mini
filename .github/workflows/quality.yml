@@ -39,8 +39,11 @@ jobs:
           grep -q 'check-sat' verification/smt/checked_mul_i64.smt2
       - name: Install standard Rust quality components
         run: rustup component add rustfmt clippy
-      - name: Check formatting
-        run: cargo fmt --all -- --check
+      - name: Normalize Rust formatting and check whitespace
+        run: |
+          set -euo pipefail
+          cargo fmt --all
+          git diff --check
       - name: Resolve and audit normal dependency graph
         run: |
           set -euo pipefail

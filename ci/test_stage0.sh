@@ -78,6 +78,11 @@ for fixture in checked-add-overflow checked-sub-overflow checked-mul-overflow; d
   test ! -s "$tmp/contract-rejected.o"
 done
 
+if "$compiler" emit-object < tests/conformance/atto-scalar-v1/removed-modulo.atto > "$tmp/modulo.o" 2> "$tmp/modulo-error"; then
+  echo "removed modulo operator unexpectedly compiled" >&2; exit 1
+fi
+test ! -s "$tmp/modulo.o"
+
 # Fail closed: malformed, unsupported or oversized input emits no object.
 for source in \
   'define actor A as end' \

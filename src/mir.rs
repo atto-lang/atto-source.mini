@@ -83,11 +83,11 @@ pub fn fold_constants(code: &[Instruction]) -> Result<Vec<Instruction>, String> 
             Instruction::AddChecked | Instruction::SubChecked | Instruction::MulChecked | Instruction::DivChecked => {
                 let (right_code, right) = stack.pop().ok_or("E_MINI_MIR: fold stack underflow")?;
                 let (mut left_code, left) = stack.pop().ok_or("E_MINI_MIR: fold stack underflow")?;
-                if matches!(instruction, Instruction::DivChecked) && right == Some(0) {
+                if matches!(*instruction, Instruction::DivChecked) && right == Some(0) {
                     return Err("E_MINI_MIR: constant division by zero".into());
                 }
                 if let (Some(a), Some(b)) = (left, right) {
-                    let folded = match instruction {
+                    let folded = match *instruction {
                         Instruction::AddChecked => a.checked_add(b).ok_or("E_MINI_MIR: constant addition overflow")?,
                         Instruction::SubChecked => a.checked_sub(b).ok_or("E_MINI_MIR: constant subtraction overflow")?,
                         Instruction::MulChecked => a.checked_mul(b).ok_or("E_MINI_MIR: constant multiplication overflow")?,
@@ -143,7 +143,7 @@ mod tests {
     use crate::expr;
     #[test]
     fn lowers_to_postorder_mir_and_verifies_stack() {
-        let ast = expr::parse_program("fnc main(a:int,b:int)->int{return a+b*2;}").unwrap();
+        let ast = expr::parse_program("pub fnc main(a:int,b:int): int { return a+b*2; }").unwrap();
         let hir = hir::lower(&ast).unwrap();
         let mir = lower(&hir).unwrap();
         assert_eq!(mir.instructions, [

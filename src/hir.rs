@@ -67,7 +67,7 @@ mod tests {
     use super::*;
     #[test]
     fn ast_becomes_typed_i64_hir() {
-        let ast = expr::parse_program("fnc main(a:int,b:int)->int{return a+b*2;}").unwrap();
+        let ast = expr::parse_program("pub fnc main(a:int,b:int): int { return a+b*2; }").unwrap();
         let hir = lower(&ast).unwrap();
         assert_eq!(hir.parameter_names, ["a", "b"]);
         assert_eq!(hir.result.ty, Type::I64);
