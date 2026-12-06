@@ -13,6 +13,29 @@
       "source_file": "tests/negative/actor_rejected.atto",
       "expected": "compile_error_before_object",
       "execution_status": "not_executed"
+    },
+    {
+      "id": "stage1-checked-constant-precedence",
+      "profile": "mini-stage1",
+      "source": "fnc main() -> int { return 2 + 3 * 4; }",
+      "expected": "native_exit_low_8_bits=14",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage1-checked-constant-overflow",
+      "profile": "mini-stage1",
+      "source": "fnc main() -> int { return 9223372036854775807 + 1; }",
+      "expected": "compile_error_before_object",
+      "diagnostic": "E_MINI_STAGE1",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage1-divide-by-zero",
+      "profile": "mini-stage1",
+      "source": "fnc main() -> int { return 1 / 0; }",
+      "expected": "compile_error_before_object",
+      "diagnostic": "E_MINI_STAGE1",
+      "execution_status": "not_executed"
     }
   ],
   "note": "This corpus records intended checks. It is not a conformance certification."
