@@ -1,5 +1,6 @@
 //! Typed scalar MIR with SSA locals and statically resolved pure-call instructions.
 use crate::hir::{self,BinaryOp,Expr,ExprKind,Type};
+const MAX_CALLS_PER_FUNCTION:usize=64;
 #[derive(Debug,Clone,Copy,PartialEq,Eq)]
 pub enum Instruction{
  ConstI64(i64),LoadParameter(usize),LoadLocal(usize),StoreLocal(usize),
@@ -19,6 +20,8 @@ pub fn lower(hir:&hir::Program)->Result<Program,String>{
   for (i,local) in f.locals.iter().enumerate(){emit_expr(&local.initializer,f.parameter_names.len(),i,&mut code)?;code.push(Instruction::StoreLocal(i));}
   emit_expr(&f.result,f.parameter_names.len(),f.locals.len(),&mut code)?;
   let code=fold_constants(&code,f.locals.len())?;
+  let call_count=code.iter().filter(|ins|matches!(ins,Instruction::Call{..})).count();
+  if call_count>MAX_CALLS_PER_FUNCTION{return Err("E_MINI_MIR: call-site budget exceeded".into());}
   let max_stack=verify_stack(&code,f.parameter_names.len(),f.locals.len(),&arities)?;
   functions.push(Function{name:f.name.clone(),parameter_count:f.parameter_names.len(),local_count:f.locals.len(),result_type:f.result.ty,instructions:code,max_stack});
  }

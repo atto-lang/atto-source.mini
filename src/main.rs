@@ -25,6 +25,7 @@ fn function_signature(module:&ObjectModule,parameters:usize)->cranelift_codegen:
 fn emit(program:&mir::Program)->Result<Vec<u8>,String>{
  if !cfg!(all(target_os="linux",target_arch="x86_64")){return Err("E_MINI_TARGET: Linux x86_64 only".into());}
  if program.functions.is_empty()||program.entry>=program.functions.len(){return Err("E_MINI_CODEGEN: invalid entry function".into());}
+ if program.max_call_depth>32{return Err("E_MINI_CODEGEN: verified call depth exceeds configured limit".into());}
  let mut flags=settings::builder();flags.set("is_pic","true").map_err(|e|e.to_string())?;
  let isa=cranelift_native::builder().map_err(|e|e.to_string())?.finish(settings::Flags::new(flags)).map_err(|e|e.to_string())?;
  let builder=ObjectBuilder::new(isa,"atto_mini",default_libcall_names()).map_err(|e|e.to_string())?;
@@ -49,6 +50,7 @@ fn emit(program:&mir::Program)->Result<Vec<u8>,String>{
   let overflow_block=b.create_block();let zero_block=b.create_block();
   let mut values=Vec::with_capacity(f.max_stack);
   let mut locals:Vec<Option<cranelift_codegen::ir::Value>>=vec![None;f.local_count];
+  let call_result_slot=b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot,8,3));
   for ins in &f.instructions{
    use mir::Instruction as I;
    match ins{
@@ -66,8 +68,7 @@ fn emit(program:&mir::Program)->Result<Vec<u8>,String>{
      let callee_ref=module.declare_func_in_func(callee,&mut ctx.func);
      if values.len()<*argc{return Err("E_MINI_INTERNAL: call argument underflow".into());}
      let call_args=values.split_off(values.len()-*argc);
-     let slot=b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot,8,3));
-     let result_ptr=b.ins().stack_addr(module.target_config().pointer_type(),slot,0);
+     let result_ptr=b.ins().stack_addr(module.target_config().pointer_type(),call_result_slot,0);
      let mut call_values=call_args;call_values.push(result_ptr);
      let call=b.ins().call(callee_ref,&call_values);
      let status=b.inst_results(call)[0];
