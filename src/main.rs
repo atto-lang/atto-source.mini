@@ -1,6 +1,7 @@
 //! Stage 4: multi-function scalar HIR -> verified MIR -> Cranelift AOT objects.
 #![forbid(unsafe_code)]
 mod expr;mod hir;mod mir;
+pub mod ownership;
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::instructions::BlockArg;

@@ -37,6 +37,8 @@ jobs:
           grep -q 'NoDoubleDestroy' verification/tla/ResourceLifecycle.tla
           grep -q 'check-sat' verification/smt/checked_add_i64.smt2
           grep -q 'check-sat' verification/smt/checked_mul_i64.smt2
+          grep -q 'check-sat' verification/smt/ownership_exclusivity.smt2
+          grep -q 'NoMutableAlias' verification/tla/OwnershipLoans.tla
       - name: Install standard Rust quality components
         run: rustup component add rustfmt clippy
       - name: Normalize Rust formatting and check whitespace
