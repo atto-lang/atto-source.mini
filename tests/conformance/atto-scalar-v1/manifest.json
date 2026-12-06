@@ -50,6 +50,7 @@
     },
     {
       "id": "type-first-readonly",
+      "path": "tests/conformance/atto-scalar-v1/type-first-readonly.atto",
       "blob_sha1": "75ff4afc98fc65a774611eb7686e893f3d28a6da",
       "expected_i64": "42"
     }

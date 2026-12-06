@@ -169,7 +169,7 @@ mod pipeline_tests {
     use super::*;
     #[test]
     fn locals_flow_through_ast_hir_mir_and_codegen() {
-        let source="pub fnc main(): int { int x = 7; const int y = x * 6; return y; }";
+        let source="pub fnc main(int p): int { int x = p; const int y = x * 6; return y; }";
         let ast=expr::parse_program(source).unwrap();
         let typed=hir::lower(&ast).unwrap();
         let middle=mir::lower(&typed).unwrap();

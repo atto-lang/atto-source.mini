@@ -189,10 +189,10 @@ mod tests {
         let mir=lower(&typed).unwrap();
         assert_eq!(mir.instructions,[
             Instruction::ConstI64(7),Instruction::StoreLocal(0),
-            Instruction::LoadLocal(0),Instruction::ConstI64(6),Instruction::MulChecked,Instruction::StoreLocal(1),
-            Instruction::LoadLocal(1)
+            Instruction::ConstI64(42),Instruction::StoreLocal(1),
+            Instruction::ConstI64(42)
         ]);
-        assert_eq!(verify_stack(&mir.instructions,0,2),Ok(2));
+        assert_eq!(verify_stack(&mir.instructions,0,2),Ok(1));
     }
 
     #[test]
@@ -200,13 +200,12 @@ mod tests {
         let ast=expr::parse_program("pub fnc main(): int { int x = 7; const int y = x * 6; return y; }").unwrap();
         let typed=hir::lower(&ast).unwrap();
         let p=lower(&typed).unwrap();
-        assert_eq!(p.instructions, [
-            Instruction::ConstI64(7), Instruction::StoreLocal(0),
-            Instruction::LoadLocal(0), Instruction::ConstI64(6),
-            Instruction::MulChecked, Instruction::StoreLocal(1),
-            Instruction::LoadLocal(1)
+        assert_eq!(p.instructions,[
+            Instruction::ConstI64(7),Instruction::StoreLocal(0),
+            Instruction::ConstI64(42),Instruction::StoreLocal(1),
+            Instruction::ConstI64(42)
         ]);
-        assert_eq!(verify_stack(&p.instructions,0,2),Ok(1));
+        assert_eq!(verify_stack(&mir.instructions,0,2),Ok(1));
     }
 
     #[test]

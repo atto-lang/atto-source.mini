@@ -104,4 +104,4 @@ for source in \
   fi
   test ! -s "$tmp/rejected.o"
 done
-echo 'STAGE2_RUNTIME_CHECKED_ARITHMETIC_AOT_PASS'
+echo 'STAGE3_TYPED_LOCALS_AOT_PASS'
