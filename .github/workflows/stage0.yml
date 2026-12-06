@@ -1,0 +1,43 @@
+name: Mini native stage-0
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  native-stage0:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Record exact source and toolchain
+        env:
+          EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
+          git rev-parse HEAD HEAD^{tree}
+          rustc -Vv
+          cargo -V
+          cc --version
+          ld --version
+      - name: Bootstrap dependency resolution (lockfile required before release)
+        run: |
+          set -euo pipefail
+          cargo generate-lockfile
+          sha256sum Cargo.lock
+          cargo tree --locked -e normal > /tmp/mini-deps
+          cat /tmp/mini-deps
+          if grep -E 'cranelift-jit|wasmtime|llvm-sys|inkwell' /tmp/mini-deps; then exit 1; fi
+      - name: Build and execute positive and negative tests
+        run: |
+          set -euo pipefail
+          cargo test --locked
+          cargo build --locked --release
+          bash ci/test_stage0.sh
+          sha256sum target/release/atto-mini

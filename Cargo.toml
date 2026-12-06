@@ -1,0 +1,19 @@
+[package]
+name = "atto-mini"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# Match the existing Atto Cranelift backend's pinned direct version.
+# No JIT, Wasmtime, LLVM, or actor runtime dependency.
+[dependencies]
+cranelift-codegen = "=0.137.0"
+cranelift-frontend = "=0.137.0"
+cranelift-module = "=0.137.0"
+cranelift-native = "=0.137.0"
+cranelift-object = "=0.137.0"
+
+[profile.release]
+overflow-checks = true
+lto = "thin"
+strip = true
