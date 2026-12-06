@@ -1,7 +1,7 @@
 //! Stage 2: runtime-parameter checked i64 expressions -> Cranelift object.
 #![forbid(unsafe_code)]
 mod expr;
-use cranelift_codegen::ir::BlockArg;
+use cranelift_codegen::ir::instructions::BlockArg;
 use cranelift_codegen::ir::{AbiParam, InstBuilder, MemFlagsData, types};
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::settings::{self, Configurable};
@@ -92,9 +92,12 @@ fn emit(program: &expr::Program) -> Result<Vec<u8>, String> {
                         let min = b.ins().icmp_imm_s(IntCC::Equal, a, i64::MIN);
                         let minus_one = b.ins().icmp_imm_s(IntCC::Equal, c, -1);
                         let bad = b.ins().band(min, minus_one);
-                        let safe = b.create_block();
                         if matches!(op, Op::Div) {
+                            let safe = b.create_block();
                             b.ins().brif(bad, overflow_block, &[], safe, &[]);
+                            b.switch_to_block(safe);
+                            b.seal_block(safe);
+                            Ok(b.ins().sdiv(a, c))
                         } else {
                             // MIN % -1 is mathematically zero; bypass the trapping machine op.
                             let normal = b.create_block();
@@ -104,15 +107,11 @@ fn emit(program: &expr::Program) -> Result<Vec<u8>, String> {
                             b.switch_to_block(normal);
                             b.seal_block(normal);
                             let rem = b.ins().srem(a, c);
-                            b.ins().jump(done, &[cranelift_codegen::ir::BlockArg::Value(rem)]);
+                            b.ins().jump(done, &[BlockArg::Value(rem)]);
                             b.switch_to_block(done);
                             b.seal_block(done);
-                            return Ok(b.block_params(done)[0]);
+                            Ok(b.block_params(done)[0])
                         }
-                        b.switch_to_block(safe);
-                        b.seal_block(safe);
-                        if matches!(op, Op::Div) { Ok(b.ins().sdiv(a, c)) }
-                        else { Ok(b.ins().srem(a, c)) }
                     }
                 }
             }
