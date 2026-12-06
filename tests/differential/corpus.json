@@ -1,0 +1,19 @@
+{
+  "schema": "atto.mini.differential-corpus.v1",
+  "status": "bootstrap-only",
+  "cases": [
+    {
+      "id": "stage0-i64-return-42",
+      "source": "fnc main() -> int { return 42; }",
+      "expected": "native_exit_low_8_bits=42",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "actor-syntax-rejected",
+      "source_file": "tests/negative/actor_rejected.atto",
+      "expected": "compile_error_before_object",
+      "execution_status": "not_executed"
+    }
+  ],
+  "note": "This corpus records intended checks. It is not a conformance certification."
+}
