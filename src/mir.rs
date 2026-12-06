@@ -31,7 +31,7 @@ pub fn lower(hir: &hir::Program) -> Result<Program, String> {
         instructions.push(Instruction::StoreLocal(index));
     }
     emit_expr(&hir.result, hir.parameter_names.len(), hir.locals.len(), &mut instructions)?;
-    let instructions = fold_constants(&instructions)?;
+    let instructions = fold_constants(&instructions, hir.locals.len())?;
     let max_stack = verify_stack(&instructions, hir.parameter_names.len(), hir.locals.len())?;
     Ok(Program {
         parameter_count: hir.parameter_names.len(),
@@ -64,58 +64,88 @@ fn emit_expr(e: &Expr, params: usize, locals: usize, out: &mut Vec<Instruction>)
 }
 
 /// Fold literal-only subexpressions without erasing local initialization or dynamic order.
-pub fn fold_constants(code: &[Instruction]) -> Result<Vec<Instruction>, String> {
+pub fn fold_constants(code: &[Instruction], local_count: usize) -> Result<Vec<Instruction>, String> {
     let mut stack: Vec<(Vec<Instruction>, Option<i64>)> = Vec::new();
-    let mut local_values: Vec<Option<i64>> = Vec::new();
+    let mut local_values = vec![None; local_count];
+    let mut local_initialized = vec![false; local_count];
+    let mut output = Vec::with_capacity(code.len());
+
     for instruction in code {
         match *instruction {
             Instruction::ConstI64(value) => stack.push((vec![*instruction], Some(value))),
             Instruction::LoadParameter(_) => stack.push((vec![*instruction], None)),
             Instruction::LoadLocal(index) => {
-                let value = local_values.get(index).copied().flatten()
-                    .ok_or("E_MINI_MIR: read of uninitialized local during folding")?;
-                stack.push((vec![*instruction], value));
+                if index >= local_count || !local_initialized[index] {
+                    return Err("E_MINI_MIR: read of uninitialized local during folding".into());
+                }
+                stack.push((vec![*instruction], local_values[index]));
             }
             Instruction::StoreLocal(index) => {
-                let (mut prefix, value) = stack.pop().ok_or("E_MINI_MIR: fold stack underflow")?;
-                if index >= 64 { return Err("E_MINI_MIR: local index out of range".into()); }
-                if local_values.len() <= index { local_values.resize(index+1, None); }
-                if local_values[index].is_some() { return Err("E_MINI_MIR: local initialized more than once".into()); }
+                if index >= local_count || local_initialized[index] {
+                    return Err("E_MINI_MIR: local initialized more than once or index invalid".into());
+                }
+                let (mut prefix, value) = stack.pop()
+                    .ok_or("E_MINI_MIR: fold stack underflow at local store")?;
+                // Emit the initializer's evaluation followed by its one-time store.
+                output.append(&mut prefix);
+                output.push(Instruction::StoreLocal(index));
                 local_values[index] = value;
-                prefix.push(Instruction::StoreLocal(index));
-                stack.push((prefix, None));
+                local_initialized[index] = true;
             }
             Instruction::NegChecked => {
-                let (mut prefix, value) = stack.pop().ok_or("E_MINI_MIR: fold stack underflow")?;
+                let (mut prefix, value) = stack.pop()
+                    .ok_or("E_MINI_MIR: fold stack underflow at negation")?;
                 if let Some(value) = value {
-                    let folded = value.checked_neg().ok_or("E_MINI_MIR: constant negation overflow")?;
-                    prefix.clear(); prefix.push(Instruction::ConstI64(folded));
+                    let folded = value.checked_neg()
+                        .ok_or("E_MINI_MIR: constant negation overflow")?;
+                    prefix.clear();
+                    prefix.push(Instruction::ConstI64(folded));
                     stack.push((prefix, Some(folded)));
-                } else { prefix.push(Instruction::NegChecked); stack.push((prefix, None)); }
+                } else {
+                    prefix.push(Instruction::NegChecked);
+                    stack.push((prefix, None));
+                }
             }
-            Instruction::AddChecked | Instruction::SubChecked | Instruction::MulChecked | Instruction::DivChecked => {
-                let (right_code, right) = stack.pop().ok_or("E_MINI_MIR: fold stack underflow")?;
-                let (mut left_code, left) = stack.pop().ok_or("E_MINI_MIR: fold stack underflow")?;
+            Instruction::AddChecked | Instruction::SubChecked
+            | Instruction::MulChecked | Instruction::DivChecked => {
+                let (right_code, right) = stack.pop()
+                    .ok_or("E_MINI_MIR: fold stack underflow at binary op")?;
+                let (mut left_code, left) = stack.pop()
+                    .ok_or("E_MINI_MIR: fold stack underflow at binary op")?;
                 if matches!(*instruction, Instruction::DivChecked) && right == Some(0) {
                     return Err("E_MINI_MIR: constant division by zero".into());
                 }
-                if let (Some(a),Some(b))=(left,right) {
-                    let folded=match *instruction {
-                        Instruction::AddChecked=>a.checked_add(b).ok_or("E_MINI_MIR: constant addition overflow")?,
-                        Instruction::SubChecked=>a.checked_sub(b).ok_or("E_MINI_MIR: constant subtraction overflow")?,
-                        Instruction::MulChecked=>a.checked_mul(b).ok_or("E_MINI_MIR: constant multiplication overflow")?,
-                        Instruction::DivChecked if b==0=>return Err("E_MINI_MIR: constant division by zero".into()),
-                        Instruction::DivChecked=>a.checked_div(b).ok_or("E_MINI_MIR: constant division overflow")?,
-                        _=>unreachable!()
+                if let (Some(a), Some(b)) = (left, right) {
+                    let folded = match *instruction {
+                        Instruction::AddChecked => a.checked_add(b)
+                            .ok_or("E_MINI_MIR: constant addition overflow")?,
+                        Instruction::SubChecked => a.checked_sub(b)
+                            .ok_or("E_MINI_MIR: constant subtraction overflow")?,
+                        Instruction::MulChecked => a.checked_mul(b)
+                            .ok_or("E_MINI_MIR: constant multiplication overflow")?,
+                        Instruction::DivChecked if b == 0 =>
+                            return Err("E_MINI_MIR: constant division by zero".into()),
+                        Instruction::DivChecked => a.checked_div(b)
+                            .ok_or("E_MINI_MIR: constant division overflow")?,
+                        _ => unreachable!(),
                     };
-                    left_code.clear(); left_code.push(Instruction::ConstI64(folded));
-                    stack.push((left_code,Some(folded)));
-                } else { left_code.extend(right_code); left_code.push(*instruction); stack.push((left_code,None)); }
+                    left_code.clear();
+                    left_code.push(Instruction::ConstI64(folded));
+                    stack.push((left_code, Some(folded)));
+                } else {
+                    left_code.extend(right_code);
+                    left_code.push(*instruction);
+                    stack.push((left_code, None));
+                }
             }
         }
     }
-    if stack.len()!=1 { return Err("E_MINI_MIR: malformed folding stack".into()); }
-    Ok(stack.pop().unwrap().0)
+
+    if stack.len() != 1 || local_initialized.iter().any(|ready| !ready) {
+        return Err("E_MINI_MIR: malformed folding stack or uninitialized local".into());
+    }
+    output.extend(stack.pop().unwrap().0);
+    Ok(output)
 }
 
 pub fn verify_stack(code: &[Instruction], params: usize, locals: usize) -> Result<usize, String> {
@@ -163,6 +193,20 @@ mod tests {
             Instruction::LoadLocal(1)
         ]);
         assert_eq!(verify_stack(&mir.instructions,0,2),Ok(2));
+    }
+
+    #[test]
+    fn folds_across_local_initializers_without_corrupting_stack() {
+        let ast=expr::parse_program("pub fnc main(): int { int x = 7; const int y = x * 6; return y; }").unwrap();
+        let typed=hir::lower(&ast).unwrap();
+        let p=lower(&typed).unwrap();
+        assert_eq!(p.instructions, [
+            Instruction::ConstI64(7), Instruction::StoreLocal(0),
+            Instruction::LoadLocal(0), Instruction::ConstI64(6),
+            Instruction::MulChecked, Instruction::StoreLocal(1),
+            Instruction::LoadLocal(1)
+        ]);
+        assert_eq!(verify_stack(&p.instructions,0,2),Ok(1));
     }
 
     #[test]
