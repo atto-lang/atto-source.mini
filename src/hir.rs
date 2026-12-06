@@ -34,12 +34,38 @@ pub fn lower(ast: &expr::Program) -> Result<Program, String> {
     if ast.locals.len() > 64 { return Err("E_MINI_HIR: local limit exceeded".into()); }
     let mut nodes = 0usize;
     let mut locals = Vec::with_capacity(ast.locals.len());
+    let mut known_constants: Vec<Option<i64>> = Vec::with_capacity(ast.locals.len());
     for (index, local) in ast.locals.iter().enumerate() {
         let initializer = lower_expr(&local.initializer, ast.params.len(), index, 0, &mut nodes)?;
+        let constant_value = eval_constant(&local.initializer, &known_constants);
+        if local.is_const && constant_value.is_none() {
+            return Err(format!("E_MINI_HIR: const local {} requires a compile-time constant", local.name));
+        }
+        known_constants.push(constant_value);
         locals.push(Local { name: local.name.clone(), ty: Type::I64, initializer, is_const: local.is_const });
     }
     let result = lower_expr(&ast.result, ast.params.len(), locals.len(), 0, &mut nodes)?;
     Ok(Program { parameter_names: ast.params.clone(), locals, result })
+}
+
+fn eval_constant(ast: &AstExpr, locals: &[Option<i64>]) -> Option<i64> {
+    match ast {
+        AstExpr::Literal(n) => Some(*n),
+        AstExpr::Param(_) => None,
+        AstExpr::Local(i) => locals.get(*i).copied().flatten(),
+        AstExpr::Neg(x) => eval_constant(x, locals)?.checked_neg(),
+        AstExpr::Binary(op, a, b) => {
+            let left = eval_constant(a, locals)?;
+            let right = eval_constant(b, locals)?;
+            match op {
+                AstOp::Add => left.checked_add(right),
+                AstOp::Sub => left.checked_sub(right),
+                AstOp::Mul => left.checked_mul(right),
+                AstOp::Div if right != 0 => left.checked_div(right),
+                AstOp::Div => None,
+            }
+        }
+    }
 }
 
 fn lower_expr(ast: &AstExpr, params: usize, visible_locals: usize, depth: usize, nodes: &mut usize) -> Result<Expr, String> {

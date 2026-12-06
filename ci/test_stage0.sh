@@ -65,6 +65,8 @@ ld -static -z noexecstack -o "$tmp/locals_guest" "$tmp/locals_start.o" "$tmp/loc
 set +e; "$tmp/locals_guest"; actual=$?; set -e
 test "$actual" = 42
 
+run_contract_case tests/conformance/atto-scalar-v1/type-first-readonly.atto 42
+
 # Hash-pinned canonical scalar subset from atto-common-source.
 run_contract_case() {
   local fixture="$1" expected="$2"
@@ -98,6 +100,7 @@ for source in \
   'fnc main(a:int,a:int)->int{return a;}' \
   'fnc main(a:int,b:int,c:int,d:int,e:int)->int{return a;}' \
   'fnc main(a:int,b:int)->int{return a/0;}' \
+  'pub fnc main(int p): int { const int x = p; return x; }' \
   'fnc main()->int{return 9223372036854775807+1;}'; do
   if printf '%s\n' "$source" | "$compiler" emit-object > "$tmp/rejected.o" 2> "$tmp/error"; then
     echo "unexpected acceptance: $source" >&2; exit 1
