@@ -14,16 +14,17 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
-      - name: Verify exact checkout
+      - name: Verify exact checkout and toolchain
         env:
           EXPECTED: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED"
           test "$(git write-tree)" = "$(git rev-parse HEAD^{tree})"
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt, clippy
+          rustc -Vv
+          cargo -V
+      - name: Install standard Rust quality components
+        run: rustup component add rustfmt clippy
       - name: Format
         run: cargo fmt --all -- --check
       - name: Resolve and audit normal dependency graph
