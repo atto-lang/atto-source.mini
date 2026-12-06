@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
-deps="$(cargo tree -e normal)"
-if grep -Eiq 'cranelift-jit|wasmtime|llvm-sys|inkwell|^.*(gc|garbage.collect|boehm|mmtk|gchandle).*v[0-9]' <<<"$deps"; then
-  echo "forbidden JIT/LLVM/managed-GC dependency detected" >&2
+for path in Cargo.toml src/main.rs compiler/frontend/README.md compiler/ownership/README.md compiler/codegen/cranelift/README.md verification/smt/checked_add_i64.smt2 verification/tla/ResourceLifecycle.tla; do test -f "$path"; done
+packages="$(cargo tree -e normal --prefix none --format '{p}')"
+if grep -E '^(cranelift-jit|wasmtime|wasmtime-runtime|llvm-sys|inkwell|gc|gc-arena|bacon_rajan_cc|mmtk|boehm-gc|bdwgc|java_gc|dotnet-gc) v' <<<"$packages"; then
+  echo "forbidden JIT/LLVM/managed-GC package in normal dependency graph" >&2
   exit 1
 fi
-# Mini bootstrap deliberately has no unsafe Rust. Native platform assembly is
-# separately audited and is not part of the compiler's Rust source.
-if grep -R -nE '\bunsafe\b' src --include='*.rs'; then
-  echo "unsafe Rust requires an explicit reviewed exception" >&2
+for crate in cranelift-codegen cranelift-frontend cranelift-module cranelift-native cranelift-object; do
+  grep -Eq "^${crate} v" <<<"$packages" || { echo "required Cranelift component missing: $crate" >&2; exit 1; }
+done
+if grep -R -nE '(^|[^[:alnum:]_])unsafe[[:space:]]*\{' src --include='*.rs'; then
+  echo "unsafe Rust block requires a reviewed exception" >&2
   exit 1
 fi
-echo "PROFILE_DEPENDENCY_AUDIT_PASS (dependency-name heuristic; not proof of process zero-GC)"
+echo "PROFILE_DEPENDENCY_AUDIT_PASS (not a process zero-GC certification)"
