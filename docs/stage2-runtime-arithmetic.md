@@ -9,3 +9,6 @@ Native freestanding test callers supply runtime values and verify successful res
 ## Process entry
 
 The zero-parameter Linux smoke executable uses `runtime/linux_x86_64_start.S`. It passes a valid output pointer to `atto_mini_eval`, checks the returned status, and exits using the low eight bits of the result. Parameterized source functions are tested through freestanding assembly callers that supply runtime i64 arguments. This is a test ABI only; argument parsing, process error propagation and the portable target ABI remain future work.
+
+
+See [native ABI contract](native-abi.md) for status values and required output-pointer preconditions. The current output pointer is trusted by generated code; it is not a memory-safe untrusted-caller interface.
