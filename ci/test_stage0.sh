@@ -5,6 +5,15 @@ compiler="$(realpath target/release/atto-mini)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
+run_contract_case() {
+  local fixture="$1" expected="$2"
+  "$compiler" emit-object < "$fixture" > "$tmp/contract.o"
+  cc -c runtime/linux_x86_64_start.S -o "$tmp/contract_start.o"
+  ld -static -z noexecstack -o "$tmp/contract_guest" "$tmp/contract_start.o" "$tmp/contract.o"
+  set +e; "$tmp/contract_guest"; local actual=$?; set -e
+  test "$actual" = "$expected"
+}
+
 # Runtime-variable checked addition: success, overflow, output publication.
 printf 'fnc main(a:int,b:int)->int{return a+b;}\n' > "$tmp/add.atto"
 "$compiler" emit-object < "$tmp/add.atto" > "$tmp/add.o"
@@ -68,14 +77,6 @@ test "$actual" = 42
 run_contract_case tests/conformance/atto-scalar-v1/type-first-readonly.atto 42
 
 # Hash-pinned canonical scalar subset from atto-common-source.
-run_contract_case() {
-  local fixture="$1" expected="$2"
-  "$compiler" emit-object < "$fixture" > "$tmp/contract.o"
-  cc -c runtime/linux_x86_64_start.S -o "$tmp/contract_start.o"
-  ld -static -z noexecstack -o "$tmp/contract_guest" "$tmp/contract_start.o" "$tmp/contract.o"
-  set +e; "$tmp/contract_guest"; local actual=$?; set -e
-  test "$actual" = "$expected"
-}
 run_contract_case tests/conformance/atto-scalar-v1/canonical-add.atto 42
 run_contract_case tests/conformance/atto-scalar-v1/precedence.atto 14
 run_contract_case tests/conformance/atto-scalar-v1/parentheses.atto 20
