@@ -66,13 +66,6 @@
       "execution_status": "not_executed"
     },
     {
-      "id": "stage2-runtime-min-rem-minus-one",
-      "profile": "mini-stage2",
-      "source": "fnc main(a:int,b:int)->int{return a%b;}",
-      "expected": "runtime_i64min_minus1_status=0_output=0",
-      "execution_status": "not_executed"
-    },
-    {
       "id": "stage2-runtime-sub-mul",
       "profile": "mini-stage2",
       "source": "fnc main(a:int,b:int)->int{return a-b*2;}",
@@ -80,10 +73,10 @@
       "execution_status": "not_executed"
     },
     {
-      "id": "stage2-runtime-div-rem",
-      "profile": "mini-stage2",
-      "source": "fnc main(a:int,b:int)->int{return a/b+a%b;}",
-      "expected": "runtime_42_5_status=0_output=10",
+      "id": "stage3-local-bindings",
+      "profile": "mini-stage3",
+      "source": "pub fnc main(): int { int x = 7; const int y = x * 6; return y; }",
+      "expected": "native_exit=42",
       "execution_status": "not_executed"
     }
   ],

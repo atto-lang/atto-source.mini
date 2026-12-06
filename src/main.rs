@@ -47,6 +47,7 @@ fn emit(program: &mir::Program) -> Result<Vec<u8>, String> {
     let overflow_block = b.create_block();
     let zero_block = b.create_block();
     let mut values = Vec::with_capacity(program.max_stack);
+    let mut local_values: Vec<Option<cranelift_codegen::ir::Value>> = vec![None; program.local_count];
 
     for ins in &program.instructions {
         use mir::Instruction as I;
@@ -56,6 +57,18 @@ fn emit(program: &mir::Program) -> Result<Vec<u8>, String> {
                 let value = args.get(*i).copied()
                     .ok_or_else(|| "E_MINI_INTERNAL: bad parameter index".to_string())?;
                 values.push(value);
+            }
+            I::LoadLocal(i) => {
+                let value = local_values.get(*i).and_then(|slot| *slot)
+                    .ok_or_else(|| "E_MINI_INTERNAL: read of uninitialized MIR local".to_string())?;
+                values.push(value);
+            }
+            I::StoreLocal(i) => {
+                let value = values.pop().ok_or("E_MINI_INTERNAL: MIR stack underflow")?;
+                let slot = local_values.get_mut(*i)
+                    .ok_or_else(|| "E_MINI_INTERNAL: MIR local index out of range".to_string())?;
+                if slot.is_some() { return Err("E_MINI_INTERNAL: MIR local initialized twice".into()); }
+                *slot = Some(value);
             }
             I::NegChecked => {
                 let value = values.pop().ok_or("E_MINI_INTERNAL: MIR stack underflow")?;
@@ -155,8 +168,21 @@ fn main() {
 mod pipeline_tests {
     use super::*;
     #[test]
+    fn locals_flow_through_ast_hir_mir_and_codegen() {
+        let source="pub fnc main(): int { int x = 7; const int y = x * 6; return y; }";
+        let ast=expr::parse_program(source).unwrap();
+        let typed=hir::lower(&ast).unwrap();
+        let middle=mir::lower(&typed).unwrap();
+        assert_eq!(middle.local_count,2);
+        assert_eq!(middle.result_type,hir::Type::I64);
+        assert!(middle.instructions.contains(&mir::Instruction::StoreLocal(0)));
+        assert!(middle.instructions.contains(&mir::Instruction::LoadLocal(1)));
+        assert!(emit(&middle).is_ok());
+    }
+
+    #[test]
     fn ast_hir_mir_codegen_pipeline_is_wired_for_runtime_parameters() {
-        let ast = expr::parse_program("fnc main(a:int,b:int)->int{return a+b*2;}").unwrap();
+        let ast = expr::parse_program("pub fnc main(a:int,b:int): int { return a+b*2; }").unwrap();
         let typed = hir::lower(&ast).unwrap();
         let middle = mir::lower(&typed).unwrap();
         assert_eq!(middle.parameter_count, 2);

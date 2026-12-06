@@ -47,10 +47,14 @@
       "id": "checked-mul-overflow",
       "blob_sha1": "e608942c7e84fddb6ad7ca119a4a11d88aa9434b",
       "expected": "compile_error_before_object"
+    },
+    {
+      "id": "type-first-readonly",
+      "blob_sha1": "75ff4afc98fc65a774611eb7686e893f3d28a6da",
+      "expected_i64": "42"
     }
   ],
   "not_yet_supported": [
-    "type-first-readonly",
     "typed-const-readonly",
     "inferred-const-readonly",
     "pure-call",

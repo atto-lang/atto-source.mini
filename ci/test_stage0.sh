@@ -57,6 +57,14 @@ test -z "$(nm -u "$tmp/const_guest")"
 set +e; "$tmp/const_guest"; actual=$?; set -e
 test "$actual" = 14
 
+# Native local bindings preserve declaration order and SSA local identity.
+printf 'pub fnc main(): int { int x = 7; const int y = x * 6; return y; }\n' > "$tmp/locals.atto"
+"$compiler" emit-object < "$tmp/locals.atto" > "$tmp/locals.o"
+cc -c runtime/linux_x86_64_start.S -o "$tmp/locals_start.o"
+ld -static -z noexecstack -o "$tmp/locals_guest" "$tmp/locals_start.o" "$tmp/locals.o"
+set +e; "$tmp/locals_guest"; actual=$?; set -e
+test "$actual" = 42
+
 # Hash-pinned canonical scalar subset from atto-common-source.
 run_contract_case() {
   local fixture="$1" expected="$2"

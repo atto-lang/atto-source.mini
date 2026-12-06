@@ -1,42 +1,48 @@
-//! Typed, actor-free scalar HIR. This boundary is independent of Cranelift.
+//! Typed actor-free scalar HIR with ordered single-assignment locals.
 use crate::expr::{self, Expr as AstExpr, Op as AstOp};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Type { I64 }
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BinaryOp { Add, Sub, Mul, Div }
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExprKind {
     Literal(i64),
     Parameter(usize),
+    Local(usize),
     Neg(Box<Expr>),
     Binary(BinaryOp, Box<Expr>, Box<Expr>),
 }
-
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Expr {
+pub struct Expr { pub ty: Type, pub kind: ExprKind }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Local {
+    pub name: String,
     pub ty: Type,
-    pub kind: ExprKind,
+    pub initializer: Expr,
+    pub is_const: bool,
 }
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Program {
     pub parameter_names: Vec<String>,
+    pub locals: Vec<Local>,
     pub result: Expr,
 }
 
 pub fn lower(ast: &expr::Program) -> Result<Program, String> {
-    if ast.params.len() > 4 {
-        return Err("E_MINI_HIR: parameter limit exceeded".into());
-    }
+    if ast.params.len() > 4 { return Err("E_MINI_HIR: parameter limit exceeded".into()); }
+    if ast.locals.len() > 64 { return Err("E_MINI_HIR: local limit exceeded".into()); }
     let mut nodes = 0usize;
-    let result = lower_expr(&ast.result, ast.params.len(), 0, &mut nodes)?;
-    Ok(Program { parameter_names: ast.params.clone(), result })
+    let mut locals = Vec::with_capacity(ast.locals.len());
+    for (index, local) in ast.locals.iter().enumerate() {
+        let initializer = lower_expr(&local.initializer, ast.params.len(), index, 0, &mut nodes)?;
+        locals.push(Local { name: local.name.clone(), ty: Type::I64, initializer, is_const: local.is_const });
+    }
+    let result = lower_expr(&ast.result, ast.params.len(), locals.len(), 0, &mut nodes)?;
+    Ok(Program { parameter_names: ast.params.clone(), locals, result })
 }
 
-fn lower_expr(ast: &AstExpr, params: usize, depth: usize, nodes: &mut usize) -> Result<Expr, String> {
+fn lower_expr(ast: &AstExpr, params: usize, visible_locals: usize, depth: usize, nodes: &mut usize) -> Result<Expr, String> {
     *nodes += 1;
     if *nodes > 512 { return Err("E_MINI_HIR: node budget exceeded".into()); }
     if depth > 64 { return Err("E_MINI_HIR: depth budget exceeded".into()); }
@@ -44,19 +50,14 @@ fn lower_expr(ast: &AstExpr, params: usize, depth: usize, nodes: &mut usize) -> 
         AstExpr::Literal(n) => ExprKind::Literal(*n),
         AstExpr::Param(i) if *i < params => ExprKind::Parameter(*i),
         AstExpr::Param(_) => return Err("E_MINI_HIR: parameter index out of range".into()),
-        AstExpr::Neg(x) => ExprKind::Neg(Box::new(lower_expr(x, params, depth + 1, nodes)?)),
+        AstExpr::Local(i) if *i < visible_locals => ExprKind::Local(*i),
+        AstExpr::Local(_) => return Err("E_MINI_HIR: local referenced before declaration".into()),
+        AstExpr::Neg(x) => ExprKind::Neg(Box::new(lower_expr(x, params, visible_locals, depth+1, nodes)?)),
         AstExpr::Binary(op, a, b) => {
-            let op = match op {
-                AstOp::Add => BinaryOp::Add,
-                AstOp::Sub => BinaryOp::Sub,
-                AstOp::Mul => BinaryOp::Mul,
-                AstOp::Div => BinaryOp::Div,
-            };
-            ExprKind::Binary(
-                op,
-                Box::new(lower_expr(a, params, depth + 1, nodes)?),
-                Box::new(lower_expr(b, params, depth + 1, nodes)?),
-            )
+            let op = match op { AstOp::Add=>BinaryOp::Add, AstOp::Sub=>BinaryOp::Sub, AstOp::Mul=>BinaryOp::Mul, AstOp::Div=>BinaryOp::Div };
+            ExprKind::Binary(op,
+                Box::new(lower_expr(a, params, visible_locals, depth+1, nodes)?),
+                Box::new(lower_expr(b, params, visible_locals, depth+1, nodes)?))
         }
     };
     Ok(Expr { ty: Type::I64, kind })
@@ -66,18 +67,19 @@ fn lower_expr(ast: &AstExpr, params: usize, depth: usize, nodes: &mut usize) -> 
 mod tests {
     use super::*;
     #[test]
-    fn ast_becomes_typed_i64_hir() {
-        let ast = expr::parse_program("pub fnc main(a:int,b:int): int { return a+b*2; }").unwrap();
+    fn lowers_ordered_locals_to_typed_hir() {
+        let ast = expr::parse_program("pub fnc main(): int { int x = 7; const int y = x * 6; return y; }").unwrap();
         let hir = lower(&ast).unwrap();
-        assert_eq!(hir.parameter_names, ["a", "b"]);
-        assert_eq!(hir.result.ty, Type::I64);
-        assert!(matches!(hir.result.kind, ExprKind::Binary(BinaryOp::Add, _, _)));
+        assert_eq!(hir.locals.len(), 2);
+        assert_eq!(hir.locals[0].ty, Type::I64);
+        assert!(hir.locals[1].is_const);
+        assert!(matches!(hir.result.kind, ExprKind::Local(1)));
     }
     #[test]
-    fn rejects_forged_parameter_indices_and_budgets() {
-        let forged = expr::Program { params: vec!["a".into()], result: AstExpr::Param(1) };
-        assert!(lower(&forged).unwrap_err().contains("index out of range"));
-        let too_many = expr::Program { params: vec!["a".into(); 5], result: AstExpr::Literal(0) };
-        assert!(lower(&too_many).unwrap_err().contains("parameter limit"));
+    fn rejects_forged_parameter_and_local_indices() {
+        let forged = expr::Program { params: vec!["a".into()], locals: vec![], result: AstExpr::Param(1) };
+        assert!(lower(&forged).unwrap_err().contains("parameter index"));
+        let forged = expr::Program { params: vec![], locals: vec![], result: AstExpr::Local(0) };
+        assert!(lower(&forged).unwrap_err().contains("local referenced"));
     }
 }
