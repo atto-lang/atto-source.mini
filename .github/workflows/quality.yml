@@ -35,6 +35,7 @@ jobs:
           python3 -m json.tool tests/differential/corpus.json > /dev/null
           grep -q 'NoDoubleDestroy' verification/tla/ResourceLifecycle.tla
           grep -q 'check-sat' verification/smt/checked_add_i64.smt2
+          grep -q 'check-sat' verification/smt/checked_mul_i64.smt2
       - name: Install standard Rust quality components
         run: rustup component add rustfmt clippy
       - name: Resolve and audit normal dependency graph
