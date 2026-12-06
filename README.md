@@ -16,7 +16,7 @@ Atto Mini is the actor-free, strict native AOT distribution of AttoLang. It uses
 
 ## Evidence and current status
 
-Initial repository charter only. No compiler, zero-GC implementation, full AOT guest or performance result has yet been certified. The initial implementation must start with actual standalone native guest execution and negative tests, then expand capability-by-capability. See [implementation roadmap](https://github.com/atto-lang/atto-source.mini/issues).
+Current compiler milestone: a restricted Linux x86_64 Cranelift object-emission bootstrap accepts a single `main` returning a checked i64 constant expression. It does not yet compile runtime-variable arithmetic, general Atto programs, or ownership-aware code. No zero-GC implementation, full-language AOT guest or performance result has yet been certified. The initial implementation must start with actual standalone native guest execution and negative tests, then expand capability-by-capability. See [implementation roadmap](https://github.com/atto-lang/atto-source.mini/issues).
 
 Record compiler/source/fixture SHA, toolchain, target, artifact hash, executed guest results, linkage and memory evidence. Zero-step CI is NOT_EXECUTED. Distinguish no tracing collector from no allocations; prove deterministic cleanup, bounded failure and no managed dependency before claiming process zero-GC. Measure compressed distribution, cold compile, cold startup, RSS, binary size and throughput separately.
 

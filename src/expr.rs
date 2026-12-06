@@ -76,7 +76,7 @@ impl Parser {
         let mut lhs = self.parse_primary()?;
         loop {
             let Some(Token::Punct(ch)) = self.peek() else { break };
-            let (op, left_bp, right_bp) = match ch {
+            let (op, left_bp, right_bp) = match *ch {
                 '+' => (Op::Add, 10, 11), '-' => (Op::Sub, 10, 11),
                 '*' => (Op::Mul, 20, 21), '/' => (Op::Div, 20, 21),
                 '%' => (Op::Rem, 20, 21), _ => break,
@@ -99,7 +99,14 @@ impl Parser {
                     if magnitude <= i64::MAX as u64 { return Ok(Expr::Literal(-(magnitude as i64))); }
                     return Err("E_MINI_STAGE1: integer literal out of range".into());
                 }
-                Ok(Expr::Neg(Box::new(self.parse_primary()?)))
+                self.depth += 1;
+                if self.depth > MAX_DEPTH {
+                    self.depth -= 1;
+                    return Err("E_MINI_STAGE1: expression nesting limit exceeded".into());
+                }
+                let inner = self.parse_primary();
+                self.depth -= 1;
+                Ok(Expr::Neg(Box::new(inner?)))
             }
             Token::Punct('(') => {
                 let e = self.parse_expr(0)?; self.expect_punct(')')?; Ok(e)
@@ -143,7 +150,11 @@ fn eval(expr: &Expr) -> Result<i64, String> {
                 }
                 Op::Rem => {
                     if right == 0 { return Err("E_MINI_STAGE1: remainder by zero".into()); }
-                    checked(left.checked_rem(right), "remainder overflow")
+                    if left == i64::MIN && right == -1 {
+                        Ok(0)
+                    } else {
+                        checked(left.checked_rem(right), "remainder overflow")
+                    }
                 }
             }
         }
@@ -172,6 +183,10 @@ mod tests {
         assert_eq!(compile("-9223372036854775808"), Ok(i64::MIN));
         assert_eq!(compile("9223372036854775807"), Ok(i64::MAX));
         assert!(compile("9223372036854775808").is_err());
+        assert_eq!(compile("1_000 + 2"), Ok(1002));
+        assert!(compile("_1").is_err());
+        assert!(compile("1_").is_err());
+        assert!(compile("1__0").is_err());
         assert!(compile("-9223372036854775809").is_err());
         assert!(compile("9223372036854775807 + 1").unwrap_err().contains("addition overflow"));
         assert!(compile("-9223372036854775808 - 1").is_err());
