@@ -1,7 +1,7 @@
 # Stage 2 — runtime-variable checked arithmetic
 
-Accepted shape: `fnc main(a:int, b:int) -> int { return expression; }`, with up to four uniquely named i64 parameters. Expressions support parameter references, signed i64 literals, unary minus, parentheses and +, -, *, /, %. This remains a narrow bootstrap grammar, not the canonical Atto frontend.
+Accepted function shape: `fnc main(a:int, b:int) -> int { return expression; }`, with up to four unique signed-i64 parameters. Expressions support parameter references, signed literals, unary minus, parentheses, addition, subtraction, multiplication, division and remainder. This is a restricted bootstrap grammar, not the canonical Atto frontend.
 
-Cranelift emits a native object exporting `atto_mini_eval`. ABI: one i64 per declared parameter followed by an i64 output pointer; return i32 status 0 success, 1 checked overflow, 2 divisor zero. The output is written only on success. `MIN / -1` is reported as overflow; `MIN % -1` returns zero without executing the trapping machine instruction.
+Cranelift emits an object exporting `atto_mini_eval`: one i64 per declared parameter followed by an i64 output pointer; return i32 status 0 success, 1 checked overflow, 2 divisor zero. The output is written only after the full expression succeeds. Signed MIN / -1 is overflow. Signed MIN % -1 returns zero without executing the trapping machine remainder instruction.
 
-Tests link the generated object with freestanding Linux x86_64 assembly callers. The harness passes runtime values, checks success and overflow/divisor-zero statuses and verifies failed calls leave the output sentinel unchanged. This is genuine runtime-variable native code, but not a command-line guest ABI, full Atto, ownership implementation or process-zero-GC proof.
+Native freestanding test callers supply runtime values and verify successful results, overflow and divisor-zero status, unchanged output sentinels on errors, multiplication overflow and the MIN % -1 edge. This is genuine runtime-variable native AOT code. It is not yet a process CLI ABI, full Atto implementation, ownership implementation or process-zero-GC proof.

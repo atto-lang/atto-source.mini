@@ -36,6 +36,41 @@
       "expected": "compile_error_before_object",
       "diagnostic": "E_MINI_STAGE1",
       "execution_status": "not_executed"
+    },
+    {
+      "id": "stage2-runtime-add",
+      "profile": "mini-stage2",
+      "source": "fnc main(a:int,b:int)->int{return a+b;}",
+      "expected": "runtime_40_2_status=0_output=42",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage2-runtime-add-overflow",
+      "profile": "mini-stage2",
+      "source": "fnc main(a:int,b:int)->int{return a+b;}",
+      "expected": "runtime_i64max_1_status=1_output_unchanged",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage2-runtime-div-zero",
+      "profile": "mini-stage2",
+      "source": "fnc main(a:int,b:int)->int{return a/b;}",
+      "expected": "runtime_1_0_status=2_output_unchanged",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage2-runtime-mul-overflow",
+      "profile": "mini-stage2",
+      "source": "fnc main(a:int,b:int)->int{return a*b;}",
+      "expected": "runtime_3037000500_squared_status=1_output_unchanged",
+      "execution_status": "not_executed"
+    },
+    {
+      "id": "stage2-runtime-min-rem-minus-one",
+      "profile": "mini-stage2",
+      "source": "fnc main(a:int,b:int)->int{return a%b;}",
+      "expected": "runtime_i64min_minus1_status=0_output=0",
+      "execution_status": "not_executed"
     }
   ],
   "note": "This corpus records intended checks. It is not a conformance certification."

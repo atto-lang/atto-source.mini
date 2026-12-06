@@ -23,7 +23,24 @@ test -z "$(nm -u "$tmp/div_guest")"
 set +e; "$tmp/div_guest"; actual=$?; set -e
 test "$actual" = 0
 
-# Compile-time constant profile still works through a zero-argument function.
+
+# Runtime-variable multiplication overflow must not publish a partial result.
+printf 'fnc main(a:int,b:int)->int{return a*b;}\n' > "$tmp/mul.atto"
+"$compiler" emit-object < "$tmp/mul.atto" > "$tmp/mul.o"
+cc -c runtime/linux_x86_64_test_mul.S -o "$tmp/mul_start.o"
+ld -static -z noexecstack -o "$tmp/mul_guest" "$tmp/mul_start.o" "$tmp/mul.o"
+set +e; "$tmp/mul_guest"; actual=$?; set -e
+test "$actual" = 0
+
+# MIN % -1 is the defined zero remainder and must not execute trapping srem.
+printf 'fnc main(a:int,b:int)->int{return a%%b;}\n' > "$tmp/rem.atto"
+"$compiler" emit-object < "$tmp/rem.atto" > "$tmp/rem.o"
+cc -c runtime/linux_x86_64_test_rem.S -o "$tmp/rem_start.o"
+ld -static -z noexecstack -o "$tmp/rem_guest" "$tmp/rem_start.o" "$tmp/rem.o"
+set +e; "$tmp/rem_guest"; actual=$?; set -e
+test "$actual" = 0
+
+# Compile-time constant profile still emits an object through the zero-argument function ABI.
 printf 'fnc main()->int{return 2+3*4;}\n' > "$tmp/const.atto"
 "$compiler" emit-object < "$tmp/const.atto" > "$tmp/const.o"
 
