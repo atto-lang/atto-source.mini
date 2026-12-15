@@ -134,3 +134,19 @@ for source in \
   test ! -s "$tmp/rejected.o"
 done
 echo 'STAGE4_PURE_CALL_AOT_PASS'
+
+# First actual builtin import: canonical source is compiled through HIR/MIR.
+printf 'import fnc identity from core.identity; pub fnc main():int{return identity(42);}\n' > "$tmp/core-import.atto"
+run_contract_case "$tmp/core-import.atto" 42
+for source in \
+  'fnc main():int{return identity(42);}' \
+  'import fnc identity from core.deploy_route; fnc main():int{return 0;}' \
+  'import fnc identity from core.timeseries_bounds; fnc main():int{return 0;}' \
+  'import fnc identity from std.deployment; fnc main():int{return 0;}' \
+  'import fnc identity from core.identity; fnc identity(x:int):int{return 0;} fnc main():int{return identity(42);}' \
+  'import fnc identity from core.identity; fnc main():int{return identity();}'; do
+  if printf '%s\n' "$source" | "$compiler" emit-object > "$tmp/import-denied.o" 2> "$tmp/import-denied.err"; then
+    echo "unexpected builtin import success" >&2; exit 1
+  fi
+  test ! -s "$tmp/import-denied.o"
+done

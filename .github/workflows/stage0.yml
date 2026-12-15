@@ -28,6 +28,16 @@ jobs:
           test "$(git write-tree)" = "$SOURCE_TREE"
           echo "SOURCE_COMMIT=$EXPECTED_HEAD_SHA"
           echo "SOURCE_TREE=$SOURCE_TREE"
+      - name: Fetch independently pinned PUBLIC common source and profile tool
+        run: |
+          set -euo pipefail
+          common="$RUNNER_TEMP/atto-common-source"
+          git init "$common"
+          git -C "$common" -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-common-source.git 5b96f2ddff43a3c3135f29a7d3e18f4a0f952b78
+          git -C "$common" checkout --detach FETCH_HEAD
+          test "$(git -C "$common" rev-parse HEAD)" = 5b96f2ddff43a3c3135f29a7d3e18f4a0f952b78
+          test "$(git -C "$common" rev-parse HEAD^{tree})" = d633a94c3b2c8db30fd30a58b1b92c3529ce7764
+          printf 'ATTO_COMMON_TOOL_ROOT=%s\nATTO_COMMON_TOOL_COMMIT=5b96f2ddff43a3c3135f29a7d3e18f4a0f952b78\n' "$common" >> "$GITHUB_ENV"
       - name: Bootstrap lockfile and audit dependencies
         run: |
           set -euo pipefail

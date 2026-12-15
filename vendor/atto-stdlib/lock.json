@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "upstream": {
+    "commit": "5b96f2ddff43a3c3135f29a7d3e18f4a0f952b78",
+    "tree": "d633a94c3b2c8db30fd30a58b1b92c3529ce7764"
+  },
+  "units": [
+    {
+      "source": "stdlib/core/identity.atto",
+      "output": "library/core/identity.atto",
+      "source_sha256": "bed9da0b8cc8c9bee0e6e7fe302df1a1b2734699fd220f59af8a52ac67c18688",
+      "output_sha256": "bed9da0b8cc8c9bee0e6e7fe302df1a1b2734699fd220f59af8a52ac67c18688"
+    }
+  ]
+}

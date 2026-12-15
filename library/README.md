@@ -23,3 +23,7 @@ sealed executable or introduce excluded modules. Actual host I/O authorization
 and flags-2-env parity remain separate implementation and conformance gates.
 
 The source lock must use the independently approved tool/profile revision; the lock cannot choose an alternate policy snapshot. Mini outputs use the canonical `library/<layer>/...` mapping, never an alias or shadow root.
+
+## First scalar import (candidate; stacked on inventory guard)
+
+The compiler admits the single v2 typed import `import fnc identity from core.identity;`. It parses the exact pinned public shared source with its existing scalar frontend, resolves the call in HIR and emits through the existing MIR/native object path. All other import forms remain unsupported, including actor/scientific paths, aliases and packages; no filesystem fallback. The guest fixture must link and return 42, and negative fixtures must emit no object. This candidate uses an explicit **unmerged** shared-profile revision for qualification only; repin to a reviewed merged source before promotion. No native execution is claimed until real CI runs. The current compiler emits all admitted functions; reachability elimination is a separate priority.
