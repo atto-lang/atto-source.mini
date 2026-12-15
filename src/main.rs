@@ -66,7 +66,7 @@ fn emit(program:&mir::Program)->Result<Vec<u8>,String>{
     }
     I::Call{function,argc}=>{
      let callee=*ids.get(*function).ok_or("E_MINI_INTERNAL: call target index")?;
-     let callee_ref=module.declare_func_in_func(callee,&mut ctx.func);
+     let callee_ref=module.declare_func_in_func(callee,&mut *b.func);
      if values.len()<*argc{return Err("E_MINI_INTERNAL: call argument underflow".into());}
      let call_args=values.split_off(values.len()-*argc);
      let result_ptr=b.ins().stack_addr(module.target_config().pointer_type(),call_result_slot,0);
