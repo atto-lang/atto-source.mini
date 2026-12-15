@@ -54,7 +54,10 @@ pub fn fold_constants(code:&[Instruction],local_count:usize)->Result<Vec<Instruc
    Instruction::LoadParameter(_)=>stack.push((vec![*ins],None)),
    Instruction::LoadLocal(i)=>{
     if i>=local_count||!initialized[i]{return Err("E_MINI_MIR: read of uninitialized local during folding".into());}
-    stack.push((vec![*ins],local_values[i]));
+    // A previously initialized SSA local is safe to substitute only when its value is known.
+    // Keep its original StoreLocal (and any eager initializer effects) in output.
+    let value=local_values[i];
+    stack.push((vec![value.map(Instruction::ConstI64).unwrap_or(*ins)],value));
    }
    Instruction::StoreLocal(i)=>{
     if i>=local_count||initialized[i]{return Err("E_MINI_MIR: local initialized more than once".into());}
@@ -62,8 +65,8 @@ pub fn fold_constants(code:&[Instruction],local_count:usize)->Result<Vec<Instruc
     output.append(&mut prefix);output.push(*ins);local_values[i]=value;initialized[i]=true;
    }
    Instruction::Call{function,argc}=>{
-    if stack.len()<*argc{return Err("E_MINI_MIR: call argument stack underflow".into());}
-    let mut args=stack.split_off(stack.len()-*argc);let mut prefix=Vec::new();
+    if stack.len()<argc{return Err("E_MINI_MIR: call argument stack underflow".into());}
+    let mut args=stack.split_off(stack.len()-argc);let mut prefix=Vec::new();
     for(code,_)in args.drain(..){prefix.extend(code);}
     prefix.push(Instruction::Call{function,argc});stack.push((prefix,None));
    }
