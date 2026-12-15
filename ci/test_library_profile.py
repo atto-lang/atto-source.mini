@@ -2,6 +2,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from audit_library_profile import audit, require_trusted_pin
 
@@ -68,6 +69,19 @@ class InventoryTest(unittest.TestCase):
         require_trusted_pin(self.root, "a" * 40)
         with self.assertRaisesRegex(ValueError, "separately approved"):
             require_trusted_pin(self.root, "c" * 40)
+
+    def test_inventory_walk_error_fails_closed(self):
+        def fail_walk(*args, **kwargs):
+            kwargs["onerror"](PermissionError("unreadable subtree"))
+        with patch("audit_library_profile.os.walk", side_effect=fail_walk):
+            with self.assertRaisesRegex(PermissionError, "unreadable subtree"):
+                audit(self.root)
+
+    def test_literal_backslash_source_rejected(self):
+        self.source()
+        self.lock([{"source": "stdlib/core/a\\\\cmp.atto", "output": "library/core/a\\\\cmp.atto"}])
+        with self.assertRaisesRegex(ValueError, "invalid shared-source input"):
+            audit(self.root)
 
     def test_variant_rejected(self):
         self.source()

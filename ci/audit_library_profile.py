@@ -24,6 +24,10 @@ def unique_object(pairs):
     return result
 
 
+def inventory_error(error):
+    raise error
+
+
 def inventory(root):
     actual = set()
     for name in ROOTS:
@@ -34,7 +38,7 @@ def inventory(root):
             continue
         if not base.is_dir():
             reject(f"invalid library root: {name}")
-        for folder, dirs, files in os.walk(base, followlinks=False):
+        for folder, dirs, files in os.walk(base, followlinks=False, onerror=inventory_error):
             for entry in dirs + files:
                 path = Path(folder) / entry
                 if path.is_symlink():
@@ -72,7 +76,7 @@ def audit(root):
         if not isinstance(source, str) or not isinstance(output, str):
             reject("invalid shared-source lock unit")
         parts = PurePosixPath(source).parts
-        if not parts or parts[0] != "stdlib" or len(parts) not in (3, 4) or parts[1] not in ("core", "alloc", "std") or ".." in parts or PurePosixPath(source).as_posix() != source or not source.endswith(".atto"):
+        if "\\" in source or not parts or parts[0] != "stdlib" or len(parts) not in (3, 4) or parts[1] not in ("core", "alloc", "std") or ".." in parts or PurePosixPath(source).as_posix() != source or not source.endswith(".atto"):
             reject(f"invalid shared-source input: {source}")
         if output != "library/" + source[len("stdlib/"):]:
             reject(f"noncanonical Mini library output: {output}")
