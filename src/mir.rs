@@ -62,8 +62,8 @@ pub fn fold_constants(code:&[Instruction],local_count:usize)->Result<Vec<Instruc
     output.append(&mut prefix);output.push(*ins);local_values[i]=value;initialized[i]=true;
    }
    Instruction::Call{function,argc}=>{
-    if stack.len()<*argc{return Err("E_MINI_MIR: call argument stack underflow".into());}
-    let mut args=stack.split_off(stack.len()-*argc);let mut prefix=Vec::new();
+    if stack.len()<argc{return Err("E_MINI_MIR: call argument stack underflow".into());}
+    let mut args=stack.split_off(stack.len()-argc);let mut prefix=Vec::new();
     for(code,_)in args.drain(..){prefix.extend(code);}
     prefix.push(Instruction::Call{function,argc});stack.push((prefix,None));
    }
