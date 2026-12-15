@@ -150,3 +150,17 @@ for source in \
   fi
   test ! -s "$tmp/import-denied.o"
 done
+
+# Reachable imports retain their symbol; unused imports resolve but emit no body.
+nm --defined-only "$tmp/contract.o" | grep -Eq '[[:space:]]atto_mini_fn_[0-9]+_identity$'
+printf 'import fnc identity from core.identity; pub fnc main():int{return 42;}\n' > "$tmp/core-unused.atto"
+run_contract_case "$tmp/core-unused.atto" 42
+if nm --defined-only "$tmp/contract.o" | grep -Eq '[[:space:]]atto_mini_fn_[0-9]+_identity$'; then
+  echo "unused builtin body survived AOT pruning" >&2; exit 1
+fi
+test -z "$(nm -u "$tmp/contract_guest")"
+printf 'import fnc identity from core.identity; fnc bridge(int x):int{return identity(x);} pub fnc main():int{int n=bridge(42);return n;}\n' > "$tmp/core-transitive.atto"
+run_contract_case "$tmp/core-transitive.atto" 42
+nm --defined-only "$tmp/contract.o" | grep -Eq '[[:space:]]atto_mini_fn_[0-9]+_identity$'
+nm --defined-only "$tmp/contract.o" | grep -Eq '[[:space:]]atto_mini_fn_[0-9]+_bridge$'
+echo 'MINI_CANONICAL_IMPORT_REACHABILITY_PASS'

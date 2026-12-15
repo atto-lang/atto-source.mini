@@ -27,6 +27,42 @@ pub fn lower(hir:&hir::Program)->Result<Program,String>{
  }
  Ok(Program{functions,entry:hir.entry,max_call_depth:hir.max_call_depth})
 }
+/// The scalar profile has a single exported entry and no initialization,
+/// callbacks, indirect dispatch or reflection. Validate every function before
+/// removing anything, then retain the complete transitive direct-call closure.
+pub fn prune_unreachable(program:&Program)->Result<Program,String>{
+ let count=program.functions.len();
+ if count==0||count>32||program.entry>=count{return Err("E_MINI_MIR: invalid pruning roots".into());}
+ let arities:Vec<_>=program.functions.iter().map(|f|f.parameter_count).collect();
+ for f in &program.functions{
+  if f.parameter_count>4||f.local_count>64{return Err("E_MINI_MIR: pruning resource limit".into());}
+  if verify_stack(&f.instructions,f.parameter_count,f.local_count,&arities)?!=f.max_stack{return Err("E_MINI_MIR: invalid original stack metadata".into());}
+ }
+ let mut live=vec![false;count];let mut todo=vec![program.entry];
+ while let Some(i)=todo.pop(){
+  if live[i]{continue;}
+  live[i]=true;
+  for ins in &program.functions[i].instructions{
+   if let Instruction::Call{function,..}=ins{todo.push(*function);}
+  }
+ }
+ let mut remap=vec![None;count];let mut functions=Vec::new();
+ for (old,f) in program.functions.iter().enumerate(){
+  if live[old]{remap[old]=Some(functions.len());functions.push(f.clone());}
+ }
+ let entry=remap[program.entry].ok_or("E_MINI_MIR: removed entry")?;
+ let arities:Vec<_>=functions.iter().map(|f|f.parameter_count).collect();
+ for f in &mut functions{
+  for ins in &mut f.instructions{
+   if let Instruction::Call{function,..}=ins{
+    *function=remap[*function].ok_or("E_MINI_MIR: removed reachable callee")?;
+   }
+  }
+  if verify_stack(&f.instructions,f.parameter_count,f.local_count,&arities)?!=f.max_stack{return Err("E_MINI_MIR: remapped stack metadata differs".into());}
+ }
+ Ok(Program{functions,entry,max_call_depth:program.max_call_depth})
+}
+
 fn emit_expr(e:&Expr,params:usize,locals:usize,out:&mut Vec<Instruction>)->Result<(),String>{
  match &e.kind{
   ExprKind::Literal(n)=>out.push(Instruction::ConstI64(*n)),
@@ -62,8 +98,8 @@ pub fn fold_constants(code:&[Instruction],local_count:usize)->Result<Vec<Instruc
     output.append(&mut prefix);output.push(*ins);local_values[i]=value;initialized[i]=true;
    }
    Instruction::Call{function,argc}=>{
-    if stack.len()<*argc{return Err("E_MINI_MIR: call argument stack underflow".into());}
-    let mut args=stack.split_off(stack.len()-*argc);let mut prefix=Vec::new();
+    if stack.len()<argc{return Err("E_MINI_MIR: call argument stack underflow".into());}
+    let mut args=stack.split_off(stack.len()-argc);let mut prefix=Vec::new();
     for(code,_)in args.drain(..){prefix.extend(code);}
     prefix.push(Instruction::Call{function,argc});stack.push((prefix,None));
    }
@@ -128,6 +164,26 @@ pub fn verify_stack(code:&[Instruction],params:usize,locals:usize,arities:&[usiz
   let ast=expr::parse_program("pub fnc main():int{int x=7;const int y=x*6;return y;}").unwrap();
   let m=lower(&hir::lower(&ast).unwrap()).unwrap();
   assert_eq!(m.functions[0].instructions,[Instruction::ConstI64(7),Instruction::StoreLocal(0),Instruction::ConstI64(42),Instruction::StoreLocal(1),Instruction::ConstI64(42)]);
+ }
+ #[test]fn prunes_only_unreachable_functions_and_remaps_calls(){
+  let ast=expr::parse_program("import fnc identity from core.identity; fnc unused():int{return 99;} fnc bridge(x:int):int{return identity(x);} fnc main():int{int n=bridge(42);return n;}").unwrap();
+  let m=lower(&hir::lower(&ast).unwrap()).unwrap();
+  let p=prune_unreachable(&m).unwrap();
+  assert_eq!(p.functions.iter().map(|f|f.name.as_str()).collect::<Vec<_>>(),["identity","bridge","main"]);
+  assert_eq!(p.entry,2);
+  assert!(p.functions[2].instructions.contains(&Instruction::Call{function:1,argc:1}));
+  assert!(p.functions[1].instructions.contains(&Instruction::Call{function:0,argc:1}));
+  assert_eq!(prune_unreachable(&p).unwrap(),p);
+ }
+ #[test]fn unused_import_does_not_reach_codegen_and_bad_dead_code_still_rejects(){
+  let ast=expr::parse_program("import fnc identity from core.identity; fnc main():int{return 42;}").unwrap();
+  let p=prune_unreachable(&lower(&hir::lower(&ast).unwrap()).unwrap()).unwrap();
+  assert_eq!(p.functions.len(),1);assert_eq!(p.entry,0);
+  let mut malformed=lower(&hir::lower(&ast).unwrap()).unwrap();
+  malformed.functions[0].instructions=vec![Instruction::Call{function:99,argc:0}];
+  assert!(prune_unreachable(&malformed).is_err());
+  let bad=expr::parse_program("fnc unused():int{return 1/0;} fnc main():int{return 42;}").unwrap();
+  assert!(lower(&hir::lower(&bad).unwrap()).is_err());
  }
  #[test]fn rejects_invalid_stack_and_call_metadata(){
   assert!(verify_stack(&[Instruction::Call{function:0,argc:1}],0,0,&[1]).is_err());
