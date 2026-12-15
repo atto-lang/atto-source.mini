@@ -123,7 +123,6 @@ for source in \
   'fnc inc(x:int):int{return x;} fnc main():int{return missing(1);}' \
   'fnc inc(x:int):int{return x;} fnc main():int{return inc();}' \
   'fnc f():int{return g();} fnc g():int{return f();} fnc main():int{return f();}' \
-  'pub fnc main(int p): int { const int x = p; return x; }' \
   'pub fnc main(): int { int x = y; int y = 2; return x; }' \
   'pub fnc main(): int { int x = x + 1; return x; }' \
   'pub fnc main(): int { int x = 1; const int x = 2; return x; }' \
@@ -133,4 +132,9 @@ for source in \
   fi
   test ! -s "$tmp/rejected.o"
 done
+# Local v2 const is a fixed root, not a constexpr requirement.
+printf '%s\n' 'fnc pick(int n):int{const int x=n;return x;} pub fnc main():int{return pick(42);}' > "$tmp/runtime_const.atto"
+run_contract_case "$tmp/runtime_const.atto" 42
+printf '%s\n' 'fnc pick(int n):int{const int x=n+1;return 42;} pub fnc main():int{return pick(9223372036854775807);}' > "$tmp/runtime_const_trap.atto"
+run_contract_case "$tmp/runtime_const_trap.atto" 99
 echo 'STAGE4_PURE_CALL_AOT_PASS'

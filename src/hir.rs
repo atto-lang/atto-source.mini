@@ -18,12 +18,8 @@ pub fn lower(ast:&expr::Program)->Result<Program,String>{
  for function in &ast.functions{
   if function.params.len()>4||function.locals.len()>64{return Err("E_MINI_HIR: function resource limit exceeded".into());}
   let mut nodes=0usize;let mut locals=Vec::with_capacity(function.locals.len());
-  let mut constants:Vec<Option<i64>>=Vec::with_capacity(function.locals.len());
   for (i,local) in function.locals.iter().enumerate(){
    let initializer=lower_expr(&local.initializer,&function.params,i,&function.locals,ast)?;
-   let value=eval_constant(&local.initializer,&constants);
-   if local.is_const&&value.is_none(){return Err(format!("E_MINI_HIR: const local {} requires a compile-time constant",local.name));}
-   constants.push(value);
    locals.push(Local{name:local.name.clone(),ty:Type::I64,initializer,is_const:local.is_const});
    nodes+=1;if nodes>512{return Err("E_MINI_HIR: node budget exceeded".into());}
   }
@@ -85,18 +81,6 @@ fn lower_expr(ast:&AstExpr,params:&[String],visible_locals:usize,decls:&[expr::L
  }
  let mut nodes=0;go(ast,params,visible_locals,decls,program,0,&mut nodes)
 }
-fn eval_constant(ast:&AstExpr,locals:&[Option<i64>])->Option<i64>{
- match ast{
-  AstExpr::Literal(n)=>Some(*n),AstExpr::Param(_)|AstExpr::Call(_,_)=>None,
-  AstExpr::Local(i)=>locals.get(*i).copied().flatten(),
-  AstExpr::Neg(x)=>eval_constant(x,locals)?.checked_neg(),
-  AstExpr::Binary(op,a,b)=>{
-   let(l,r)=(eval_constant(a,locals)?,eval_constant(b,locals)?);
-   match op{AstOp::Add=>l.checked_add(r),AstOp::Sub=>l.checked_sub(r),AstOp::Mul=>l.checked_mul(r),AstOp::Div if r!=0=>l.checked_div(r),AstOp::Div=>None}
-  }
- }
-}
-
 #[cfg(test)] mod tests{
  use super::*;
  #[test]fn resolves_pure_calls_and_checks_arity(){
@@ -116,6 +100,6 @@ fn eval_constant(ast:&AstExpr,locals:&[Option<i64>])->Option<i64>{
   let ast=expr::parse_program("pub fnc main(): int { int x=7; const int y=x*6; return y; }").unwrap();
   let p=lower(&ast).unwrap();assert_eq!(p.functions[0].locals.len(),2);
   let ast=expr::parse_program("pub fnc main(int p): int { const int x=p; return x; }").unwrap();
-  assert!(lower(&ast).unwrap_err().contains("compile-time constant"));
+  assert!(lower(&ast).is_ok());
  }
 }
