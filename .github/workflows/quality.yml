@@ -46,10 +46,12 @@ jobs:
           set -euo pipefail
           cargo fmt --all
           git diff --check
-      - name: Resolve and audit normal dependency graph
+      - name: Verify locked normal dependency graph
         run: |
           set -euo pipefail
-          cargo generate-lockfile
+          test -f Cargo.lock
+          cargo metadata --locked --format-version 1 > /dev/null
+          sha256sum Cargo.lock
           bash ci/audit_profile.sh
       - name: Unit tests and lint
         run: |
