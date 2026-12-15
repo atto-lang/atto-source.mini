@@ -71,9 +71,11 @@ def audit(root):
         source, output = unit.get("source"), unit.get("output")
         if not isinstance(source, str) or not isinstance(output, str):
             reject("invalid shared-source lock unit")
-        parts = PurePosixPath(output).parts
-        if not parts or parts[0] not in ROOTS or ".." in parts or PurePosixPath(output).as_posix() != output or not output.endswith(".atto"):
-            reject(f"invalid shared-source output: {output}")
+        parts = PurePosixPath(source).parts
+        if not parts or parts[0] != "stdlib" or len(parts) not in (3, 4) or parts[1] not in ("core", "alloc", "std") or ".." in parts or PurePosixPath(source).as_posix() != source or not source.endswith(".atto"):
+            reject(f"invalid shared-source input: {source}")
+        if output != "library/" + source[len("stdlib/"):]:
+            reject(f"noncanonical Mini library output: {output}")
         if output in outputs or source in sources:
             reject("duplicate shared-source lock unit")
         outputs.add(output)
@@ -81,6 +83,13 @@ def audit(root):
     if outputs != actual:
         reject(f"library inventory differs from lock: extra={sorted(actual - outputs)}, missing={sorted(outputs - actual)}")
     return True
+
+
+def require_trusted_pin(root, expected):
+    lock = json.loads((root / LOCK).read_text(encoding="utf-8"), object_pairs_hook=unique_object)
+    upstream = lock["upstream"]
+    if not isinstance(upstream, dict) or set(upstream) != {"commit", "tree"} or upstream["commit"] != expected or not isinstance(upstream["tree"], str) or not re.fullmatch(r"[0-9a-f]{40}", upstream["tree"]):
+        reject("library source lock must use the separately approved profile revision")
 
 
 def main():
@@ -94,6 +103,7 @@ def main():
     expected = os.environ.get("ATTO_COMMON_TOOL_COMMIT", "")
     if not tool or not re.fullmatch(r"[0-9a-f]{40}", expected):
         reject("adopted libraries require a separately pinned shared profile tool")
+    require_trusted_pin(root, expected)
     env = dict(os.environ, GIT_NO_REPLACE_OBJECTS="1")
     head = subprocess.check_output(["git", "-C", tool, "rev-parse", "HEAD"], env=env, text=True).strip()
     if head != expected:

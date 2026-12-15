@@ -21,3 +21,5 @@ Distribution admission is independent of Deno-style I/O permissions. Build
 permissions are ceilings; runtime flags narrow authority and cannot expand the
 sealed executable or introduce excluded modules. Actual host I/O authorization
 and flags-2-env parity remain separate implementation and conformance gates.
+
+The source lock must use the independently approved tool/profile revision; the lock cannot choose an alternate policy snapshot. Mini outputs use the canonical `library/<layer>/...` mapping, never an alias or shadow root.

@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from audit_library_profile import audit
+from audit_library_profile import audit, require_trusted_pin
 
 
 class InventoryTest(unittest.TestCase):
@@ -51,6 +51,23 @@ class InventoryTest(unittest.TestCase):
         self.lock([{"source": "stdlib/core/cmp.atto", "output": "library/core/cmp.atto"}])
         with self.assertRaisesRegex(ValueError, "inventory differs"):
             audit(self.root)
+
+    def test_alias_rejected(self):
+        self.source()
+        self.lock([{"source": "stdlib/std/cmp.atto", "output": "library/core/cmp.atto"}])
+        with self.assertRaisesRegex(ValueError, "noncanonical"):
+            audit(self.root)
+
+    def test_source_pin_is_independent_of_lock(self):
+        self.source()
+        self.lock([{"source": "stdlib/core/cmp.atto", "output": "library/core/cmp.atto"}])
+        path = self.root / "vendor/atto-stdlib/lock.json"
+        lock = json.loads(path.read_text(encoding="utf-8"))
+        lock["upstream"] = {"commit": "a" * 40, "tree": "b" * 40}
+        path.write_text(json.dumps(lock), encoding="utf-8")
+        require_trusted_pin(self.root, "a" * 40)
+        with self.assertRaisesRegex(ValueError, "separately approved"):
+            require_trusted_pin(self.root, "c" * 40)
 
     def test_variant_rejected(self):
         self.source()
