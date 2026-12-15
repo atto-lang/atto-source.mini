@@ -28,10 +28,11 @@ jobs:
           test "$(git write-tree)" = "$SOURCE_TREE"
           echo "SOURCE_COMMIT=$EXPECTED_HEAD_SHA"
           echo "SOURCE_TREE=$SOURCE_TREE"
-      - name: Bootstrap lockfile and audit dependencies
+      - name: Verify committed lockfile and audit dependencies
         run: |
           set -euo pipefail
-          cargo generate-lockfile
+          test -f Cargo.lock
+          cargo metadata --locked --format-version 1 > /dev/null
           sha256sum Cargo.lock
           bash ci/audit_profile.sh
       - name: Test and build release compiler
