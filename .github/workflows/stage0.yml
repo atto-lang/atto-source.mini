@@ -33,11 +33,11 @@ jobs:
           set -euo pipefail
           common="$RUNNER_TEMP/atto-common-source"
           git init "$common"
-          git -C "$common" -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-common-source.git 5b96f2ddff43a3c3135f29a7d3e18f4a0f952b78
+          git -C "$common" -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-common-source.git 1e29ec38b5fb2511d95f1b0c89dd3a8841130dc0
           git -C "$common" checkout --detach FETCH_HEAD
-          test "$(git -C "$common" rev-parse HEAD)" = 5b96f2ddff43a3c3135f29a7d3e18f4a0f952b78
-          test "$(git -C "$common" rev-parse HEAD^{tree})" = d633a94c3b2c8db30fd30a58b1b92c3529ce7764
-          printf 'ATTO_COMMON_TOOL_ROOT=%s\nATTO_COMMON_TOOL_COMMIT=5b96f2ddff43a3c3135f29a7d3e18f4a0f952b78\n' "$common" >> "$GITHUB_ENV"
+          test "$(git -C "$common" rev-parse HEAD)" = 1e29ec38b5fb2511d95f1b0c89dd3a8841130dc0
+          test "$(git -C "$common" rev-parse HEAD^{tree})" = dbf191b2f9bd37d3d22970831493f0d538a94a8c
+          printf 'ATTO_COMMON_TOOL_ROOT=%s\nATTO_COMMON_TOOL_COMMIT=1e29ec38b5fb2511d95f1b0c89dd3a8841130dc0\n' "$common" >> "$GITHUB_ENV"
       - name: Bootstrap lockfile and audit dependencies
         run: |
           set -euo pipefail
