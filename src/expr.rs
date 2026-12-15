@@ -44,7 +44,7 @@ impl Parser {
                     tokens.push(Token::Number(source[start..i].to_owned()));
                 }
                 b'-' if bytes.get(i+1)==Some(&b'>') => {i+=2;tokens.push(Token::Arrow);}
-                b'+'|b'-'|b'*'|b'/'|b'('|b')'|b'{'|b'}'|b';'|b':'|b','|b'=' => {
+                b'+'|b'-'|b'*'|b'/'|b'('|b')'|b'{'|b'}'|b';'|b':'|b','|b'='|b'.' => {
                     i+=1;tokens.push(Token::Punct(bytes[start] as char));
                 }
                 _=>return Err("E_MINI_PARSE: unsupported token".into()),
@@ -66,6 +66,34 @@ impl Parser {
     }
     fn parse_program(mut self)->Result<Program,String>{
         let mut functions=Vec::new();
+        // Stage 4 admits precisely one typed, statically registered builtin.
+        // No filesystem lookup, package fallback, or runtime provider loading.
+        let mut imported=false;
+        if matches!(self.peek(),Some(Token::Word(w)) if w=="import"){
+            self.expect_word("import")?;
+            self.expect_word("fnc")?;
+            self.expect_word("identity")?;
+            self.expect_word("from")?;
+            self.expect_word("core")?;
+            self.expect_punct('.')?;
+            self.expect_word("identity")?;
+            self.expect_punct(';')?;
+            let canonical=include_str!("../library/core/identity.atto");
+            let units=Parser::new(canonical)?.parse_functions(Vec::new())?;
+            if units.len()!=1||units[0].name!="identity"||units[0].params.len()!=1{
+                return Err("E_MINI_IMPORT: invalid registered core.identity export".into());
+            }
+            functions.extend(units);
+            imported=true;
+        }
+        let functions=self.parse_functions(functions)?;
+        if imported && functions.iter().skip(1).any(|f| f.params.iter().any(|p|p=="identity")||f.locals.iter().any(|l|l.name=="identity")){
+            return Err("E_MINI_IMPORT: imported binding collision".into());
+        }
+        let entry=functions.iter().position(|f|f.name=="main").ok_or("E_MINI_PARSE: missing main function")?;
+        Ok(Program{functions,entry})
+    }
+    fn parse_functions(mut self,mut functions:Vec<FunctionDecl>)->Result<Vec<FunctionDecl>,String>{
         while self.at<self.tokens.len(){
             if functions.len()>=MAX_FUNCTIONS{return Err("E_MINI_PARSE: function limit exceeded".into());}
             if matches!(self.peek(),Some(Token::Word(w)) if w=="pub"){self.at+=1;}
@@ -93,8 +121,7 @@ impl Parser {
             self.expect_punct(';')?;self.expect_punct('}')?;
             functions.push(FunctionDecl{name,params:self.params.clone(),locals:self.locals.clone(),result});
         }
-        let entry=functions.iter().position(|f|f.name=="main").ok_or("E_MINI_PARSE: missing main function")?;
-        Ok(Program{functions,entry})
+        Ok(functions)
     }
     fn starts_local_decl(&self)->bool{matches!(self.peek(),Some(Token::Word(w)) if w=="int"||w=="const")}
     fn parse_local_decl(&mut self)->Result<(),String>{
@@ -176,6 +203,20 @@ mod tests{
   assert!(parse_program("fnc main(): int { return 0; } fnc main(): int { return 1; }").is_err());
   assert!(parse_program("fnc helper(x: bool): int { return 1; } fnc main(): int { return 0; }").is_err());
   assert!(parse_program("fnc main(): int { return unknown(1); }").is_ok()); // name is validated in typed HIR
+ }
+ #[test] fn resolves_only_the_pinned_identity_import(){
+  let p=parse_program("import fnc identity from core.identity; pub fnc main(): int { return identity(42); }").unwrap();
+  assert_eq!(p.functions.len(),2);assert_eq!(p.entry,1);
+  assert_eq!(p.functions[0].name,"identity");
+  assert!(matches!(p.functions[0].result,Expr::Param(0)));
+  assert!(matches!(p.functions[1].result,Expr::Call(ref n,_) if n=="identity"));
+  for bad in [
+   "import fnc identity from core.deploy_route; fnc main():int{return 0;}",
+   "import fnc identity from std.identity; fnc main():int{return 0;}",
+   "import fnc identity from core.identity; import fnc identity from core.identity; fnc main():int{return 0;}",
+   "import fnc identity from core.identity; fnc identity(x:int):int{return x+1;} fnc main():int{return 0;}",
+   "import fnc identity from core.identity; fnc main(identity:int):int{return identity;}",
+  ]{assert!(parse_program(bad).is_err(),"{bad}");}
  }
  #[test] fn preserves_local_rules(){
   assert!(parse_program("pub fnc main(): int { int x = 1; return x; }").is_ok());

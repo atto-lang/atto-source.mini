@@ -66,7 +66,7 @@ fn emit(program:&mir::Program)->Result<Vec<u8>,String>{
     }
     I::Call{function,argc}=>{
      let callee=*ids.get(*function).ok_or("E_MINI_INTERNAL: call target index")?;
-     let callee_ref=module.declare_func_in_func(callee,&mut ctx.func);
+     let callee_ref=module.declare_func_in_func(callee,&mut *b.func);
      if values.len()<*argc{return Err("E_MINI_INTERNAL: call argument underflow".into());}
      let call_args=values.split_off(values.len()-*argc);
      let result_ptr=b.ins().stack_addr(module.target_config().pointer_type(),call_result_slot,0);
@@ -123,7 +123,7 @@ fn emit(program:&mir::Program)->Result<Vec<u8>,String>{
  module.finish().emit().map_err(|e|e.to_string())
 }
 fn compile_source(source:&str)->Result<Vec<u8>,String>{
- let ast=expr::parse_program(source)?;let typed=hir::lower(&ast)?;let middle=mir::lower(&typed)?;emit(&middle)
+ let ast=expr::parse_program(source)?;let typed=hir::lower(&ast)?;let middle=mir::lower(&typed)?;let reachable=mir::prune_unreachable(&middle)?;emit(&reachable)
 }
 fn run()->Result<(),String>{
  let args:Vec<_>=std::env::args_os().skip(1).collect();
