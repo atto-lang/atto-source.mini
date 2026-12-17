@@ -32,3 +32,46 @@ Record compiler/source/fixture SHA, toolchain, target, artifact hash, executed g
 - [AOT and zero-GC policy](https://github.com/atto-lang/.github/blob/main/docs/AOT_ZERO_GC_DYNAMISM_POLICY.md)
 
 All feature and performance statements are targets until supported by exact-head evidence.
+
+## AI implementation handoff (proposed rollout)
+
+This roadmap is a target, not evidence of implemented features. Before coding, read organization and repository AGENTS.md, inspect the current main tree, open PRs and issues, and reconcile this plan with current normative specifications. Reuse existing implementations rather than duplicating them. Mark each milestone PLANNED, PARTIAL, IMPLEMENTED or VERIFIED with links and exact evidence; initial status is unassessed unless stated above.
+
+### Phase 1
+
+- [ ] Reproduce standalone native bootstrap and inventory supported syntax against atto-spec; pin compiler, fixtures and toolchain.
+- [ ] Add positive, negative and regression fixtures; record reproducible commands and exact-head results before advancing.
+
+### Phase 2
+
+- [ ] Reuse canonical frontend; extend typed HIR/MIR to control flow, aggregates, flattened layouts, calls and bounded recursion.
+- [ ] Add positive, negative and regression fixtures; record reproducible commands and exact-head results before advancing.
+
+### Phase 3
+
+- [ ] Connect ownership ledger to source CFG; implement moves, loans, escape analysis, deterministic destruction and negative lifetime cases.
+- [ ] Add positive, negative and regression fixtures; record reproducible commands and exact-head results before advancing.
+
+### Phase 4
+
+- [ ] Extend native object emission, ABI, static linking and explicitly approved dynamic linkage; reject actor syntax and unsupported capabilities.
+- [ ] Add positive, negative and regression fixtures; record reproducible commands and exact-head results before advancing.
+
+### Phase 5
+
+- [ ] Add native guest conformance across target profiles; verify no JIT/interpreter/collector dependencies, allocation failure and cleanup.
+- [ ] Add positive, negative and regression fixtures; record reproducible commands and exact-head results before advancing.
+
+### Phase 6
+
+- [ ] Qualify release distribution with reproducible artifacts, cold startup, RSS, size and throughput; keep process zero-GC separate from guest claims.
+- [ ] Add positive, negative and regression fixtures; record reproducible commands and exact-head results before advancing.
+
+## Delivery and acceptance gates
+
+- Create a scoped draft PR for each work package with dependencies, changes, tests, evidence and blockers. Resolve conflicts semantically; stack dependent changes in order and requalify changed trees.
+- Keep canonical semantics in [atto-spec](https://github.com/atto-lang/atto-spec); coordinate [compiler parity](https://github.com/atto-lang/atto-compilers-parity-testing) and [platform conformance](https://github.com/atto-lang/atto-platform-conformance). Track unsupported features explicitly across Java, Rust, LLVM, Forge, .NET, Cranelift, Wasm, JS and Wasmtime where applicable.
+- Record exact source/head/tree SHA, toolchain, commands, executed steps, fixture counts, negative controls, artifact digests and receipt URLs. Zero-step/no-runner CI is NOT_EXECUTED. Never infer success from a green empty job. Use an authorized mirror only under source-export policy, without secrets or cross-org checkout.
+- Separate unit tests, guest execution, bounded model checking, solver results and machine-checked proofs. Document assumptions and bounds; UNKNOWN is not PASS.
+- Preserve actor isolation, cancellation cleanup, deterministic ownership and strict AOT/zero-GC targets where applicable. Reject unsupported paths rather than silently falling back.
+- At handoff, update this roadmap with completed phase, remaining tasks, exact PRs/SHAs, reproducible evidence and the next smallest independently testable task. Do not mark a feature complete merely because a PR exists.
