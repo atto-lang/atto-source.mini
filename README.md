@@ -1,5 +1,13 @@
 # Atto Mini
 
+## Guest execution requirements
+
+[Atto execution policy](https://github.com/atto-lang/atto-spec/pull/951) requires **full guest AOT** even during development and debugging. OresVM dispatches compiled entries. No Atto interpreter, first-use compilation or fallback is permitted. Reject unsupported paths before emitting executable code.
+
+JIT may only optimize existing compiled paths or instrument authorized side effects such as logs and traces. Sealed images forbid both forms of JIT. Test the same artifact with JIT disabled first. Compare results, errors, application effects and cleanup after enabling and removing optional probes. Qualify guest and process zero-GC separately.
+
+Mini remains actor-free and sealed. Use Cranelift only at build time. Exercise the linked executable without compiler libraries and reject any runtime JIT dependency.
+
 **Minimal native engine — Just Atto. Nothing extra.**
 
 Atto Mini is the actor-free, strict native AOT distribution of AttoLang. It uses Rust for the compiler and Cranelift for native object generation. It targets small downloads, low startup latency and deterministic ownership-based memory management.
