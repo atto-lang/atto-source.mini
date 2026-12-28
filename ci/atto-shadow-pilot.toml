@@ -1,0 +1,38 @@
+# Proposal only; trusted operator must independently approve and enable.
+# This is NOT a workflow trigger or authority to run or deploy.
+schema_version = 1
+enabled = false
+repository_id = 1485964769
+repository = "atto-lang/atto-source.mini"
+mode = "shadow"
+check_name = "atto-ci/shadow"
+required_check = false
+production_deploy = false
+
+[baseline]
+revision = "8346d52ca4a96c716888a9938409db211b616981"
+source_tree = "2935c7dabec1051a7f737cd9a1c3ec67f23996c4"
+cargo_lock_sha256 = "5f251fe3ed8cecffd1e6595ddda1bae356d9512fc4a537531bef84c432ce8e4b"
+github_run_id = 52005939094
+github_job_id = 160796815650
+github_runner_image = "ubuntu-24.04"
+observed_tests_passed = 18
+observed_log_span_seconds = 92.15
+observed_test_profile_compile_seconds = 27.69
+observed_release_compile_seconds = 58.99
+
+[pipeline]
+# Reference command vectors, vetted by the trusted controller before use.
+# Pin guest image / toolchain / cache and stage dependencies before execution.
+# Do NOT grant the VM network or App keys.
+commands = [
+  ["cargo", "test", "--locked"],
+  ["cargo", "build", "--locked", "--release"],
+  ["bash", "ci/test_stage0.sh"],
+]
+source_identity_must_match = true
+dependency_audit_required = true
+raw_logs_private = true
+guest_network = false
+guest_host_shares = false
+min_pairs_per_cold_warm_cohort = 20
