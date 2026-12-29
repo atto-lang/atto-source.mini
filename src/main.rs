@@ -153,15 +153,25 @@ fn main(){if let Err(e)=run(){eprintln!("{e}");std::process::exit(1);}}
 
 #[cfg(test)]mod pipeline_tests{
  use super::*;
+ fn assert_emits(m:&mir::Program){
+  if cfg!(all(target_os="linux",target_endian="little",target_pointer_width="64",
+              any(target_arch="x86_64",target_arch="aarch64"))){
+   emit(m,None).unwrap();
+  }else{
+   assert_eq!(emit(m,None).unwrap_err(),"E_MINI_TARGET: expected native Linux x86_64 or aarch64");
+  }
+  #[cfg(not(feature="cross-linux"))]
+  assert!(emit(m,Some("aarch64-unknown-linux-gnu")).unwrap_err().starts_with("E_MINI_TARGET:"));
+ }
  #[test]fn pure_helper_call_reaches_native_codegen(){
   let src="pub fnc inc(x:int):int{return x+1;} pub fnc main():int{return inc(41);}";
   let ast=expr::parse_program(src).unwrap();let h=hir::lower(&ast).unwrap();let m=mir::lower(&h).unwrap();
   assert!(m.functions[1].instructions.contains(&mir::Instruction::Call{function:0,argc:1}));
-  assert!(emit(&m,None).is_ok());
+  assert_emits(&m);
  }
  #[test]fn caller_propagates_failure_from_callee(){
   let src="pub fnc bad(x:int):int{return x+1;} pub fnc main():int{return bad(9223372036854775807);}";
   let ast=expr::parse_program(src).unwrap();let h=hir::lower(&ast).unwrap();let m=mir::lower(&h).unwrap();
-  assert!(emit(&m,None).is_ok());
+  assert_emits(&m);
  }
 }
