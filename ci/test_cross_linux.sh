@@ -43,6 +43,7 @@ for arch in x86_64 aarch64; do
   fi
   start=runtime/linux_${arch}_start.S
   run_guest "$(<tests/conformance/atto-scalar-v1/canonical-add.atto)" "$start" 42
+  run_guest 'import fnc identity from core.identity; fnc bridge(int x):int{return identity(x);} pub fnc main():int{return bridge(42);}' "$start" 42
   run_guest 'pub fnc bump(x:int):int{return x+1;} pub fnc main():int{return bump(9223372036854775807);}' "$start" 99
   run_guest 'fnc divide(x:int,y:int):int{return x/y;} pub fnc main(a:int,b:int,c:int,d:int):int{return divide(a+b,c)*d;}' ci/checked_abi.c 0
   echo "$arch linked guests passed"

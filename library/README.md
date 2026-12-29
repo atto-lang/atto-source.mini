@@ -23,3 +23,9 @@ sealed executable or introduce excluded modules. Actual host I/O authorization
 and flags-2-env parity remain separate implementation and conformance gates.
 
 The source lock must use the independently approved tool/profile revision; the lock cannot choose an alternate policy snapshot. Mini outputs use the canonical `library/<layer>/...` mapping, never an alias or shadow root.
+
+## First scalar import
+
+The compiler accepts one typed import, `import fnc identity from core.identity;`. It parses the pinned shared source through the scalar frontend. Other modules, aliases and package imports are unsupported. There is no filesystem fallback.
+
+Before pruning, Mini validates every function. It retains direct calls reachable from the entry point and checks remapped function indices, stack depth and arity. This assumes a single root without callbacks, initialization or indirect calls. The Linux tests inspect symbols and execute direct and transitive imports. The cross-target harness executes the transitive case on AMD64 and emulated AArch64.

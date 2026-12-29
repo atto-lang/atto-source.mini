@@ -134,7 +134,7 @@ fn emit(program:&mir::Program, target:Option<&str>)->Result<Vec<u8>,String>{
  module.finish().emit().map_err(|e|e.to_string())
 }
 fn compile_source(source:&str,target:Option<&str>)->Result<Vec<u8>,String>{
- let ast=expr::parse_program(source)?;let typed=hir::lower(&ast)?;let middle=mir::lower(&typed)?;emit(&middle,target)
+ let ast=expr::parse_program(source)?;let typed=hir::lower(&ast)?;let middle=mir::lower(&typed)?;let reachable=mir::prune_unreachable(&middle)?;emit(&reachable,target)
 }
 fn run()->Result<(),String>{
  let args:Vec<_>=std::env::args_os().skip(1).collect();
