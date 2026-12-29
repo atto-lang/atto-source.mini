@@ -115,8 +115,7 @@ impl Parser {
         self.depth+=1;if self.depth>MAX_DEPTH{self.depth-=1;return Err("E_MINI_PARSE: expression depth exceeded".into());}
         let parsed=(||{
             let mut lhs=self.parse_primary()?;
-            loop{
-                let Some(Token::Punct(ch))=self.peek() else{break};
+            while let Some(Token::Punct(ch))=self.peek(){
                 let(op,l,r)=match *ch{'='=>break,'+'=> (Op::Add,10,11),'-'=>(Op::Sub,10,11),'*'=>(Op::Mul,20,21),'/'=>(Op::Div,20,21),_=>break};
                 if l<min_bp{break;}self.at+=1;let rhs=self.parse_expr(r)?;
                 lhs=Expr::Binary(op,Box::new(lhs),Box::new(rhs));
