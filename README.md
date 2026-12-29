@@ -1,18 +1,18 @@
 # Atto Mini
 
-## Guest execution requirements
+**No actors, no supervisors, no Atto Theatre, and no tenant VMs.**
 
-[Atto execution policy](https://github.com/atto-lang/atto-spec/pull/951) requires **full guest AOT** even during development and debugging. OresVM dispatches compiled entries. No Atto interpreter, first-use compilation or fallback is permitted. Reject unsupported paths before emitting executable code.
-
-JIT may only optimize existing compiled paths or instrument authorized side effects such as logs and traces. Sealed images forbid both forms of JIT. Test the same artifact with JIT disabled first. Compare results, errors, application effects and cleanup after enabling and removing optional probes. Qualify guest and process zero-GC separately.
-
-**Dependency linkage and call dispatch are independent.** Static linkage includes a dependency in the image. Dynamic linkage binds an authenticated, ABI-compatible precompiled module before its initializers run. Either can use a fixed call target or select among admitted compiled targets at runtime. For example, a shared library can export one fixed function, and a static executable can use a vtable. Mixed linkage chooses per dependency. Sealed builds require static guest linkage but still permit closed dynamic dispatch. Neither choice authorizes runtime compilation or live rebinding. Only actors may upgrade under the separate generation protocol. See [package linkage](https://github.com/atto-lang/atto-spec/blob/main/language/package-linkage-profiles-v1.md). Mini requires static linkage and has no actor upgrade path.
-
-Mini remains actor-free and sealed. Use Cranelift only at build time. Exercise the linked executable without compiler libraries and reject any runtime JIT dependency.
-
-**Minimal native engine — Just Atto. Nothing extra.**
+These exclusions apply to every Mini target and build configuration. Compiler flags, library imports and optional concurrency cannot enable them.
 
 Atto Mini is the actor-free, strict native AOT distribution of AttoLang. It uses Rust for the compiler and Cranelift for native object generation. It targets small downloads, low startup latency and deterministic ownership-based memory management.
+
+## Guest execution requirements
+
+Mini requires **full guest AOT** in development, debugging and production. Cranelift runs only at build time. The linked guest must run without the compiler. Reject unsupported paths before emitting executable code. Sealed Mini images forbid interpreters, first-use compilation, JIT optimization and JIT instrumentation.
+
+[Guest linkage](https://github.com/atto-lang/atto-spec/blob/main/language/package-linkage-profiles-v1.md) and call dispatch are separate decisions. Mini requires static guest linkage. A call may select among targets already compiled into the image, subject to frontend support. This grants no permission to load new guest code, rebind code or upgrade actors.
+
+Verify the linked executable independently of the compiler. Check guest and whole-process zero-GC requirements separately.
 
 ## Non-negotiable architecture
 
@@ -26,9 +26,20 @@ Atto Mini is the actor-free, strict native AOT distribution of AttoLang. It uses
 
 ## Evidence and current status
 
-Current compiler milestone: a restricted Linux x86_64 Cranelift AOT bootstrap accepts `main` with up to four signed-i64 parameters and checked runtime arithmetic (+, -, *, /). It emits an object exporting a status/output-pointer ABI. The parser accepts canonical pub fnc main(): int scalar entry syntax and selected hash-pinned scalar fixtures. Typed HIR and verified stack MIR are explicit stages; ordered single-assignment integer locals now lower through HIR/MIR; direct pure scalar calls now lower through explicit MIR Call instructions; recursive call graphs are rejected until a bounded recursion ABI exists. A bounded ownership/loan ledger is implemented and unit-tested as stage-5 groundwork; it is not yet connected to source syntax or CFG analysis. Full frontend reuse, source-level ownership/borrow checking and deterministic destruction remain future work. No zero-GC implementation, full-language AOT guest or performance result has yet been certified. The initial implementation must start with actual standalone native guest execution and negative tests, then expand capability-by-capability. See [implementation roadmap](https://github.com/atto-lang/atto-source.mini/issues).
+Current compiler milestone: a restricted Linux x86_64 and AArch64 Cranelift AOT bootstrap accepts `main` with up to four signed-i64 parameters and checked runtime arithmetic (+, -, *, /). It emits an object exporting a status/output-pointer ABI. The parser accepts canonical pub fnc main(): int scalar entry syntax and selected hash-pinned scalar fixtures. Typed HIR and verified stack MIR are explicit stages; ordered single-assignment integer locals now lower through HIR/MIR; direct pure scalar calls now lower through explicit MIR Call instructions; recursive call graphs are rejected until a bounded recursion ABI exists. A bounded ownership/loan ledger is implemented and unit-tested as stage-5 groundwork; it is not yet connected to source syntax or CFG analysis. Full frontend reuse, source-level ownership/borrow checking and deterministic destruction remain future work. No zero-GC implementation, full-language AOT guest or performance result has yet been certified. The initial implementation must start with actual standalone native guest execution and negative tests, then expand capability-by-capability. See [implementation roadmap](https://github.com/atto-lang/atto-source.mini/issues).
 
 Record compiler/source/fixture SHA, toolchain, target, artifact hash, executed guest results, linkage and memory evidence. Zero-step CI is NOT_EXECUTED. Distinguish no tracing collector from no allocations; prove deterministic cleanup, bounded failure and no managed dependency before claiming process zero-GC. Measure compressed distribution, cold compile, cold startup, RSS, binary size and throughput separately.
+
+### Linux cross-compilation
+
+The default compiler emits native objects. Build with `cargo build --locked --features cross-linux` to enable explicit Linux targets. For example, run the following from the repository root on an x86_64 Linux host with GCC, the AArch64 GNU cross-toolchain and QEMU user mode installed.
+
+```sh
+target/debug/atto-mini emit-object --target=aarch64-unknown-linux-gnu < tests/conformance/atto-scalar-v1/canonical-add.atto > guest.o
+bash ci/test_cross_linux.sh
+```
+
+The other accepted triple is `x86_64-unknown-linux-gnu`. The harness runs static AMD64 guests locally and AArch64 guests under QEMU. It checks the ELF header, entry point behavior, four-argument calls and unchanged output on arithmetic failure. This covers Linux process execution only. Bare-metal startup and physical ARM hardware remain unqualified.
 
 ## Shared contracts
 
@@ -83,5 +94,28 @@ This roadmap is a target, not evidence of implemented features. Before coding, r
 - Keep canonical semantics in [atto-spec](https://github.com/atto-lang/atto-spec); coordinate [compiler parity](https://github.com/atto-lang/atto-compilers-parity-testing) and [platform conformance](https://github.com/atto-lang/atto-platform-conformance). Track unsupported features explicitly across Java, Rust, LLVM, Forge, .NET, Cranelift, Wasm, JS and Wasmtime where applicable.
 - Record exact source/head/tree SHA, toolchain, commands, executed steps, fixture counts, negative controls, artifact digests and receipt URLs. Zero-step/no-runner CI is NOT_EXECUTED. Never infer success from a green empty job. Use an authorized mirror only under source-export policy, without secrets or cross-org checkout.
 - Separate unit tests, guest execution, bounded model checking, solver results and machine-checked proofs. Document assumptions and bounds; UNKNOWN is not PASS.
-- Preserve actor isolation, cancellation cleanup, deterministic ownership and strict AOT/zero-GC targets where applicable. Reject unsupported paths rather than silently falling back.
+- Preserve Mini’s actor-free boundary, cancellation cleanup, deterministic ownership and strict AOT/zero-GC targets where applicable. Reject unsupported paths rather than silently falling back.
 - At handoff, update this roadmap with completed phase, remaining tasks, exact PRs/SHAs, reproducible evidence and the next smallest independently testable task. Do not mark a feature complete merely because a PR exists.
+
+<!-- shared-stdlib:begin -->
+## Shared core, alloc and std source
+
+Portable library code for every Atto compiler is maintained once in
+[atto-lang/atto-common-source/stdlib](https://github.com/atto-lang/atto-common-source/tree/main/stdlib).
+The target is that 50–80% of each compiler's `core`, `alloc` and `std` code comes from there
+([plan](https://github.com/atto-lang/atto-common-source/blob/main/docs/STDLIB_SHARING_PLAN_V1.md)).
+
+This repository does not pin any shared unit yet. When it starts shipping library code:
+
+* **Write portable library code in atto-common-source, not here.** That covers algorithms,
+  data structures, policies, codecs and checked arithmetic written in Atto. Keep only
+  compiler-specific code here: primitive bindings, runtime adapters and backend-only exports.
+* **Pin shared files; never copy them by hand** or from another compiler. Pins live in
+  `vendor/atto-stdlib/lock.json` and are written by the `atto-stdlib` tool.
+* Use the lowest layer a unit qualifies for: `core` (no heap, no OS), then `alloc`, then `std`.
+* Check that this compiler accepts a unit before pinning it. A pin records source identity; it
+  does not show that the unit compiles or runs here.
+
+For the lock format and commands, see
+[shared core, alloc and std source](https://github.com/atto-lang/atto-common-source/blob/main/docs/SHARED_STDLIB.md).
+<!-- shared-stdlib:end -->

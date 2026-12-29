@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from audit_library_profile import audit, require_trusted_pin
+from audit_library_profile import audit, require_trusted_pin, require_reviewed_units
 
 
 class InventoryTest(unittest.TestCase):
@@ -82,6 +82,18 @@ class InventoryTest(unittest.TestCase):
         self.lock([{"source": "stdlib/core/a\\\\cmp.atto", "output": "library/core/a\\\\cmp.atto"}])
         with self.assertRaisesRegex(ValueError, "invalid shared-source input"):
             audit(self.root)
+
+    def test_new_dependency_and_hidden_import_rejected(self):
+        unit = self.root / "library/core/identity.atto"
+        unit.write_bytes((Path(__file__).resolve().parents[1] / "library/core/identity.atto").read_bytes())
+        require_reviewed_units(self.root)
+        self.source("extra.atto")
+        with self.assertRaisesRegex(ValueError, "unreviewed"):
+            require_reviewed_units(self.root)
+        (unit.parent / "extra.atto").unlink()
+        unit.write_text("import fnc hidden from core.theatre;\n" + unit.read_text())
+        with self.assertRaisesRegex(ValueError, "unreviewed"):
+            require_reviewed_units(self.root)
 
     def test_variant_rejected(self):
         self.source()

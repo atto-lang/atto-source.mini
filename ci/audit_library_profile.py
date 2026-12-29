@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Internal CI inventory guard, not an Atto guest or permission implementation."""
+import hashlib
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -89,6 +90,19 @@ def audit(root):
     return True
 
 
+# The complete reviewed Mini guest closure, independent of Cargo and the
+# vendoring lock. Each added dependency needs its own reviewed content hash.
+APPROVED_UNITS = {
+    "library/core/identity.atto": "bed9da0b8cc8c9bee0e6e7fe302df1a1b2734699fd220f59af8a52ac67c18688",
+}
+
+
+def require_reviewed_units(root):
+    for path in inventory(root):
+        if hashlib.sha256((root / path).read_bytes()).hexdigest() != APPROVED_UNITS.get(path):
+            reject(f"unreviewed Mini unit or dependency: {path}")
+
+
 def require_trusted_pin(root, expected):
     lock = json.loads((root / LOCK).read_text(encoding="utf-8"), object_pairs_hook=unique_object)
     upstream = lock["upstream"]
@@ -107,6 +121,7 @@ def main():
     expected = os.environ.get("ATTO_COMMON_TOOL_COMMIT", "")
     if not tool or not re.fullmatch(r"[0-9a-f]{40}", expected):
         reject("adopted libraries require a separately pinned shared profile tool")
+    require_reviewed_units(root)
     require_trusted_pin(root, expected)
     env = dict(os.environ, GIT_NO_REPLACE_OBJECTS="1")
     head = subprocess.check_output(["git", "-C", tool, "rev-parse", "HEAD"], env=env, text=True).strip()
