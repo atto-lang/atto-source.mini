@@ -45,6 +45,7 @@ for arch in x86_64 aarch64; do
     runner=(qemu-aarch64)
   fi
   start=runtime/linux_${arch}_start.S
+  run_guest 'fnc main():int{int x=41;int y=x;drop! x;return y+1;}' "$start" 42
   run_guest "$(<tests/conformance/atto-scalar-v1/canonical-add.atto)" "$start" 42
   run_guest 'import fnc identity from core.identity; fnc bridge(int x):int{return identity(x);} pub fnc main():int{return bridge(42);}' "$start" 42
   run_guest 'pub fnc bump(x:int):int{return x+1;} pub fnc main():int{return bump(9223372036854775807);}' "$start" 99
