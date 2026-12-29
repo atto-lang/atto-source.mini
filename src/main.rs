@@ -34,7 +34,12 @@ fn emit(program:&mir::Program, target:Option<&str>)->Result<Vec<u8>,String>{
       let triple = name.parse().map_err(|_| "E_MINI_TARGET: invalid triple")?;
       cranelift_codegen::isa::lookup(triple).map_err(|e|format!("E_MINI_TARGET: {e}"))?
   },
-  Some(_) => return Err("E_MINI_TARGET: unsupported target or cross-linux feature disabled".into()),
+  #[cfg(feature="freestanding-arm64")]
+  Some("aarch64-unknown-none") => {
+      let triple = "aarch64-unknown-none-elf".parse().map_err(|_| "E_MINI_TARGET: invalid bare-metal triple")?;
+      cranelift_codegen::isa::lookup(triple).map_err(|e|format!("E_MINI_TARGET: {e}"))?
+  },
+  Some(_) => return Err("E_MINI_TARGET: unsupported target or feature disabled".into()),
  };
  if program.functions.is_empty()||program.entry>=program.functions.len(){return Err("E_MINI_CODEGEN: invalid entry function".into());}
  if program.max_call_depth>32{return Err("E_MINI_CODEGEN: verified call depth exceeds configured limit".into());}

@@ -30,6 +30,22 @@ Current compiler milestone: a restricted Linux x86_64 and AArch64 Cranelift AOT 
 
 Record compiler/source/fixture SHA, toolchain, target, artifact hash, executed guest results, linkage and memory evidence. Zero-step CI is NOT_EXECUTED. Distinguish no tracing collector from no allocations; prove deterministic cleanup, bounded failure and no managed dependency before claiming process zero-GC. Measure compressed distribution, cold compile, cold startup, RSS, binary size and throughput separately.
 
+### Freestanding ARM64 scalar probe
+
+Build with `cargo build --locked --features freestanding-arm64` and pass
+`emit-object --target=aarch64-unknown-none` to emit a little-endian ELF
+object. The target feature is disabled by default. The exported
+`atto_mini_eval` function takes the signed 64-bit arguments followed by
+an output pointer. Status 0 publishes a value. Overflow (1) and division
+by zero (2) leave the output unchanged.
+
+On Linux AMD64 with rust-lld, binutils, Unicorn 2.1.4 and pyelftools 0.33,
+run `python3 ci/test_bare_arm64.py`. The harness links without libraries
+and supplies registers, a 4 KiB stack and an output page. It executes
+the compiled guest directly in CPU emulation. The stack limit applies to
+this fixture only. Board startup, interrupts, physical devices and
+worst-case timing remain unqualified.
+
 ### Linux cross-compilation
 
 The default compiler emits native objects. Build with `cargo build --locked --features cross-linux` to enable explicit Linux targets. For example, run the following from the repository root on an x86_64 Linux host with GCC, the AArch64 GNU cross-toolchain and QEMU user mode installed.

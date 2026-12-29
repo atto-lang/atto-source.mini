@@ -10,7 +10,7 @@ def inspect(path, *options):
                                    env=dict(os.environ, LC_ALL="C"), text=True)
 
 
-def audit(path, harness=False):
+def audit(path, harness=False, *, direct=False):
     headers = inspect(path, "-h", "-l")
     if not re.search(r"Type:\s+EXEC\b", headers) or re.search(
             r"^\s*(INTERP|DYNAMIC)\s", headers, re.M):
@@ -18,7 +18,7 @@ def audit(path, harness=False):
     symbols = inspect(path, "-s")
     if "Symbol table '.symtab'" not in symbols:
         raise ValueError("missing static symbol table")
-    required = {"_start", "atto_mini_eval"}
+    required = {"atto_mini_eval"} if direct else {"_start", "atto_mini_eval"}
     seen = set()
     for line in symbols.splitlines():
         cols = line.split(maxsplit=7)

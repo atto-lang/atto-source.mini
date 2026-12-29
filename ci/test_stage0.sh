@@ -203,3 +203,10 @@ for bad in 'fnc main():int{int x=1;drop! x;return x;}' \
   grep -q '^E_MINI_OWNERSHIP' "$tmp/drop.err"
 done
 echo MINI_SCALAR_LIFETIME_PASS
+
+# The default bootstrap must never silently substitute the host ABI.
+if "$compiler" emit-object --target=aarch64-unknown-none < "$tmp/drop.atto" > "$tmp/bare.o" 2> "$tmp/bare.err"; then
+  exit 1
+fi
+test ! -s "$tmp/bare.o"
+grep -q '^E_MINI_TARGET' "$tmp/bare.err"
