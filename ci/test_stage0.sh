@@ -192,3 +192,14 @@ run_contract_case "$tmp/core-transitive.atto" 42
 nm --defined-only "$tmp/contract.o" | grep -Eq '[[:space:]]atto_mini_fn_[0-9]+_identity$'
 nm --defined-only "$tmp/contract.o" | grep -Eq '[[:space:]]atto_mini_fn_[0-9]+_bridge$'
 echo 'MINI_CANONICAL_IMPORT_REACHABILITY_PASS'
+
+printf '%s\n' 'fnc main():int{int x=42;int y=x;drop! x;return y;}' > "$tmp/drop.atto"
+run_contract_case "$tmp/drop.atto" 42
+for bad in 'fnc main():int{int x=1;drop! x;return x;}' \
+           'fnc main():int{int x=1;drop! x;drop! x;return 0;}' \
+           'fnc unused():int{int x=1;drop! x;return x;} fnc main():int{return 0;}'; do
+  if "$compiler" emit-object <<< "$bad" > "$tmp/drop.o" 2> "$tmp/drop.err"; then exit 1; fi
+  test ! -s "$tmp/drop.o"
+  grep -q '^E_MINI_OWNERSHIP' "$tmp/drop.err"
+done
+echo MINI_SCALAR_LIFETIME_PASS

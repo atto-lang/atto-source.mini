@@ -24,6 +24,7 @@ pub fn lower(ast:&expr::Program)->Result<Program,String>{
    nodes+=1;if nodes>512{return Err("E_MINI_HIR: node budget exceeded".into());}
   }
   let result=lower_expr(&function.result,&function.params,function.locals.len(),&function.locals,ast)?;
+  verify_lifetimes(&locals,&result,&function.drops)?;
   functions.push(Function{name:function.name.clone(),parameter_names:function.params.clone(),locals,result});
  }
  let mut edges=vec![Vec::<usize>::new();functions.len()];
@@ -102,4 +103,72 @@ fn lower_expr(ast:&AstExpr,params:&[String],visible_locals:usize,decls:&[expr::L
   let ast=expr::parse_program("pub fnc main(int p): int { const int x=p; return x; }").unwrap();
   assert!(lower(&ast).is_ok());
  }
+}
+
+
+// Verify every function before reachability pruning or constant folding.
+// Scalar copies are independent. A logical drop has no runtime destructor.
+fn verify_lifetimes(locals: &[Local], result: &Expr, drops: &[(usize, usize)]) -> Result<(), String> {
+    use crate::ownership::{verify, Operation};
+    fn reads(expr: &Expr, events: &mut Vec<Operation>) {
+        match &expr.kind {
+            ExprKind::Local(i) => events.push(Operation::Read { owner: *i }),
+            ExprKind::Call(_, args) => { for arg in args { reads(arg, events); } }
+            ExprKind::Neg(x) => reads(x, events),
+            ExprKind::Binary(_, a, b) => { reads(a, events); reads(b, events); }
+            ExprKind::Literal(_) | ExprKind::Parameter(_) => {}
+        }
+    }
+    let mut events = Vec::new();
+    let mut ended = vec![false; locals.len()];
+    let mut pending = drops.iter().copied().peekable();
+    for (owner, local) in locals.iter().enumerate() {
+        reads(&local.initializer, &mut events);
+        events.push(Operation::Create { owner });
+        while let Some((boundary, slot)) = pending.peek().copied() {
+            if boundary != owner + 1 { break; }
+            if slot >= boundary { return Err("E_MINI_OWNERSHIP: premature drop".into()); }
+            events.push(Operation::Drop { owner: slot });
+            ended[slot] = true;
+            pending.next();
+        }
+    }
+    if pending.next().is_some() { return Err("E_MINI_OWNERSHIP: invalid drop order".into()); }
+    reads(result, &mut events);
+    for owner in (0..locals.len()).rev() {
+        if !ended[owner] { events.push(Operation::Drop { owner }); }
+    }
+    verify(&events).map(|_| ())
+}
+
+#[cfg(test)]
+mod lifetime_tests {
+    use super::*;
+    fn check(body: &str) -> Result<Program, String> {
+        let src = format!("fnc id(int x):int{{return x;}} fnc unused(int p):int{{{body}}} fnc main():int{{return 42;}}");
+        lower(&expr::parse_program(&src)?)
+    }
+    #[test]
+    fn copies_survive_and_drops_follow_declaration_order() {
+        check("const int x=p; int y=x; drop! x; int z=y; drop! z; drop! y; return p;").unwrap();
+        check("int drop=1; drop! drop; return 0;").unwrap();
+    }
+    #[test]
+    fn rejects_invalid_lifetimes_even_in_dead_code() {
+        for body in [
+            "int x=1; drop! x; return x;",
+            "int x=1; drop! x; int y=id(-(x*0)); return y;",
+            "int x=1; drop! x; drop! x; return 0;",
+            "drop! x; int x=1; return 0;",
+            "drop! p; return 0;",
+        ] {
+            assert!(check(body).unwrap_err().starts_with("E_MINI_OWNERSHIP"), "{body}");
+        }
+    }
+    #[test]
+    fn only_standalone_drop_is_admitted() {
+        for bad in ["drop ! x;", "drop!x;", "drop!! x;", "drop! (x);", "drop! x+1;", "int y=drop! x;"] {
+            assert!(check(&format!("int x=1; {bad} return 0;")).is_err(), "{bad}");
+        }
+    }
 }

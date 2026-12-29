@@ -6,7 +6,7 @@ const MAX_LOCALS: usize = 64;
 const MAX_FUNCTIONS: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Token { Word(String), Number(String), Punct(char), Arrow }
+enum Token { DropBang, Word(String), Number(String), Punct(char), Arrow }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Op { Add, Sub, Mul, Div }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +18,8 @@ pub enum Expr {
 pub struct LocalDecl { pub name: String, pub initializer: Expr, pub is_const: bool }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionDecl {
+    // (number of locals already initialized, local slot), in source order.
+    pub drops: Vec<(usize, usize)>,
     pub name: String, pub params: Vec<String>, pub locals: Vec<LocalDecl>, pub result: Expr,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -37,7 +39,13 @@ impl Parser {
             match bytes[i] {
                 b if b.is_ascii_alphabetic()||b==b'_' => {
                     i+=1; while i<bytes.len()&&(bytes[i].is_ascii_alphanumeric()||bytes[i]==b'_'){i+=1;}
-                    tokens.push(Token::Word(source[start..i].to_owned()));
+                    if &source[start..i]=="drop" && bytes.get(i)==Some(&b'!') {
+                        i+=1;
+                        if !bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
+                            return Err("E_MINI_PARSE: expected whitespace after drop!".into());
+                        }
+                        tokens.push(Token::DropBang);
+                    } else { tokens.push(Token::Word(source[start..i].to_owned())); }
                 }
                 b if b.is_ascii_digit() => {
                     i+=1; while i<bytes.len()&&(bytes[i].is_ascii_digit()||bytes[i]==b'_'){i+=1;}
@@ -115,11 +123,24 @@ impl Parser {
             self.expect_punct(')')?;
             match self.take()?{Token::Arrow=>self.expect_word("int")?,Token::Punct(':')=>self.expect_word("int")?,_=>return Err("E_MINI_PARSE: expected return type".into())}
             self.expect_punct('{')?;
-            while self.starts_local_decl(){self.parse_local_decl()?;}
+            let mut drops=Vec::new();
+            loop {
+                if self.starts_local_decl(){self.parse_local_decl()?;continue;}
+                if self.peek()!=Some(&Token::DropBang){break;}
+                self.at+=1;
+                let Token::Word(name)=self.take()? else {
+                    return Err("E_MINI_PARSE: drop! requires a local name".into());
+                };
+                self.expect_punct(';')?;
+                let Some(Expr::Local(slot))=self.resolve_name(&name) else {
+                    return Err(format!("E_MINI_OWNERSHIP: expected an initialized local, got {name}"));
+                };
+                drops.push((self.locals.len(),slot));
+            }
             self.expect_word("return")?;
             let result=self.parse_expr(0)?;
             self.expect_punct(';')?;self.expect_punct('}')?;
-            functions.push(FunctionDecl{name,params:self.params.clone(),locals:self.locals.clone(),result});
+            functions.push(FunctionDecl{drops,name,params:self.params.clone(),locals:self.locals.clone(),result});
         }
         Ok(functions)
     }
