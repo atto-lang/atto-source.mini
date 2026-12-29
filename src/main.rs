@@ -23,12 +23,23 @@ fn function_signature(module:&ObjectModule,parameters:usize)->cranelift_codegen:
  sig.params.push(AbiParam::new(module.target_config().pointer_type()));
  sig.returns.push(AbiParam::new(types::I32));sig
 }
-fn emit(program:&mir::Program)->Result<Vec<u8>,String>{
- if !cfg!(all(target_os="linux",target_arch="x86_64")){return Err("E_MINI_TARGET: Linux x86_64 only".into());}
+fn emit(program:&mir::Program, target:Option<&str>)->Result<Vec<u8>,String>{
+ let builder = match target {
+  None if cfg!(all(target_os="linux",target_endian="little",target_pointer_width="64",
+                   any(target_arch="x86_64",target_arch="aarch64"))) =>
+      cranelift_native::builder().map_err(|e|e.to_string())?,
+  None => return Err("E_MINI_TARGET: expected native Linux x86_64 or aarch64".into()),
+  #[cfg(feature="cross-linux")]
+  Some(name @ ("x86_64-unknown-linux-gnu" | "aarch64-unknown-linux-gnu")) => {
+      let triple = name.parse().map_err(|_| "E_MINI_TARGET: invalid triple")?;
+      cranelift_codegen::isa::lookup(triple).map_err(|e|format!("E_MINI_TARGET: {e}"))?
+  },
+  Some(_) => return Err("E_MINI_TARGET: unsupported target or cross-linux feature disabled".into()),
+ };
  if program.functions.is_empty()||program.entry>=program.functions.len(){return Err("E_MINI_CODEGEN: invalid entry function".into());}
  if program.max_call_depth>32{return Err("E_MINI_CODEGEN: verified call depth exceeds configured limit".into());}
  let mut flags=settings::builder();flags.set("is_pic","true").map_err(|e|e.to_string())?;
- let isa=cranelift_native::builder().map_err(|e|e.to_string())?.finish(settings::Flags::new(flags)).map_err(|e|e.to_string())?;
+ let isa=builder.finish(settings::Flags::new(flags)).map_err(|e|e.to_string())?;
  let builder=ObjectBuilder::new(isa,"atto_mini",default_libcall_names()).map_err(|e|e.to_string())?;
  let mut module=ObjectModule::new(builder);
  let mut ids:Vec<FuncId>=Vec::with_capacity(program.functions.len());
@@ -122,16 +133,21 @@ fn emit(program:&mir::Program)->Result<Vec<u8>,String>{
  }
  module.finish().emit().map_err(|e|e.to_string())
 }
-fn compile_source(source:&str)->Result<Vec<u8>,String>{
- let ast=expr::parse_program(source)?;let typed=hir::lower(&ast)?;let middle=mir::lower(&typed)?;emit(&middle)
+fn compile_source(source:&str,target:Option<&str>)->Result<Vec<u8>,String>{
+ let ast=expr::parse_program(source)?;let typed=hir::lower(&ast)?;let middle=mir::lower(&typed)?;emit(&middle,target)
 }
 fn run()->Result<(),String>{
  let args:Vec<_>=std::env::args_os().skip(1).collect();
  if args.len()==1&&args[0]=="--version"{println!("atto-mini {} (stage 4 pure calls; uncertified)",env!("CARGO_PKG_VERSION"));return Ok(());}
- if args.len()!=1||args[0]!="emit-object"{return Err("usage: atto-mini emit-object < source.atto > guest.o".into());}
+ let target = match args.as_slice() {
+  [cmd] if cmd=="emit-object" => None,
+  [cmd, option] if cmd=="emit-object" => Some(option.to_str()
+      .and_then(|s|s.strip_prefix("--target=")).ok_or("E_MINI_TARGET: expected --target=TRIPLE")?),
+  _ => return Err("usage: atto-mini emit-object [--target=TRIPLE] < source.atto > guest.o".into()),
+ };
  let mut source=String::new();std::io::stdin().lock().take((LIMIT+1)as u64).read_to_string(&mut source).map_err(|e|e.to_string())?;
  if source.len()>LIMIT{return Err("E_MINI_STAGE4: source limit exceeded".into());}
- let object=compile_source(&source)?;std::io::stdout().lock().write_all(&object).map_err(|e|e.to_string())
+ let object=compile_source(&source,target)?;std::io::stdout().lock().write_all(&object).map_err(|e|e.to_string())
 }
 fn main(){if let Err(e)=run(){eprintln!("{e}");std::process::exit(1);}}
 
@@ -141,11 +157,11 @@ fn main(){if let Err(e)=run(){eprintln!("{e}");std::process::exit(1);}}
   let src="pub fnc inc(x:int):int{return x+1;} pub fnc main():int{return inc(41);}";
   let ast=expr::parse_program(src).unwrap();let h=hir::lower(&ast).unwrap();let m=mir::lower(&h).unwrap();
   assert!(m.functions[1].instructions.contains(&mir::Instruction::Call{function:0,argc:1}));
-  assert!(emit(&m).is_ok());
+  assert!(emit(&m,None).is_ok());
  }
  #[test]fn caller_propagates_failure_from_callee(){
   let src="pub fnc bad(x:int):int{return x+1;} pub fnc main():int{return bad(9223372036854775807);}";
   let ast=expr::parse_program(src).unwrap();let h=hir::lower(&ast).unwrap();let m=mir::lower(&h).unwrap();
-  assert!(emit(&m).is_ok());
+  assert!(emit(&m,None).is_ok());
  }
 }

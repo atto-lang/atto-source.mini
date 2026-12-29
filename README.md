@@ -16,9 +16,20 @@ Atto Mini is the actor-free, strict native AOT distribution of AttoLang. It uses
 
 ## Evidence and current status
 
-Current compiler milestone: a restricted Linux x86_64 Cranelift AOT bootstrap accepts `main` with up to four signed-i64 parameters and checked runtime arithmetic (+, -, *, /). It emits an object exporting a status/output-pointer ABI. The parser accepts canonical pub fnc main(): int scalar entry syntax and selected hash-pinned scalar fixtures. Typed HIR and verified stack MIR are explicit stages; ordered single-assignment integer locals now lower through HIR/MIR; direct pure scalar calls now lower through explicit MIR Call instructions; recursive call graphs are rejected until a bounded recursion ABI exists. A bounded ownership/loan ledger is implemented and unit-tested as stage-5 groundwork; it is not yet connected to source syntax or CFG analysis. Full frontend reuse, source-level ownership/borrow checking and deterministic destruction remain future work. No zero-GC implementation, full-language AOT guest or performance result has yet been certified. The initial implementation must start with actual standalone native guest execution and negative tests, then expand capability-by-capability. See [implementation roadmap](https://github.com/atto-lang/atto-source.mini/issues).
+Current compiler milestone: a restricted Linux x86_64 and AArch64 Cranelift AOT bootstrap accepts `main` with up to four signed-i64 parameters and checked runtime arithmetic (+, -, *, /). It emits an object exporting a status/output-pointer ABI. The parser accepts canonical pub fnc main(): int scalar entry syntax and selected hash-pinned scalar fixtures. Typed HIR and verified stack MIR are explicit stages; ordered single-assignment integer locals now lower through HIR/MIR; direct pure scalar calls now lower through explicit MIR Call instructions; recursive call graphs are rejected until a bounded recursion ABI exists. A bounded ownership/loan ledger is implemented and unit-tested as stage-5 groundwork; it is not yet connected to source syntax or CFG analysis. Full frontend reuse, source-level ownership/borrow checking and deterministic destruction remain future work. No zero-GC implementation, full-language AOT guest or performance result has yet been certified. The initial implementation must start with actual standalone native guest execution and negative tests, then expand capability-by-capability. See [implementation roadmap](https://github.com/atto-lang/atto-source.mini/issues).
 
 Record compiler/source/fixture SHA, toolchain, target, artifact hash, executed guest results, linkage and memory evidence. Zero-step CI is NOT_EXECUTED. Distinguish no tracing collector from no allocations; prove deterministic cleanup, bounded failure and no managed dependency before claiming process zero-GC. Measure compressed distribution, cold compile, cold startup, RSS, binary size and throughput separately.
+
+### Linux cross-compilation
+
+The default compiler emits native objects. Build with `cargo build --locked --features cross-linux` to enable explicit Linux targets. For example, run the following from the repository root on an x86_64 Linux host with GCC, the AArch64 GNU cross-toolchain and QEMU user mode installed.
+
+```sh
+target/debug/atto-mini emit-object --target=aarch64-unknown-linux-gnu < tests/conformance/atto-scalar-v1/canonical-add.atto > guest.o
+bash ci/test_cross_linux.sh
+```
+
+The other accepted triple is `x86_64-unknown-linux-gnu`. The harness runs static AMD64 guests locally and AArch64 guests under QEMU. It checks the ELF header, entry point behavior, four-argument calls and unchanged output on arithmetic failure. This covers Linux process execution only. Bare-metal startup and physical ARM hardware remain unqualified.
 
 ## Shared contracts
 
