@@ -1,6 +1,8 @@
 # Atto Mini
 
-**Minimal native engine — Just Atto. Nothing extra.**
+**No actors, no supervisors, no Atto Theatre, and no tenant VMs.**
+
+These exclusions apply to every Mini target and build configuration. Compiler flags, library imports and optional concurrency cannot enable them.
 
 Atto Mini is the actor-free, strict native AOT distribution of AttoLang. It uses Rust for the compiler and Cranelift for native object generation. It targets small downloads, low startup latency and deterministic ownership-based memory management.
 
@@ -84,7 +86,7 @@ This roadmap is a target, not evidence of implemented features. Before coding, r
 - Keep canonical semantics in [atto-spec](https://github.com/atto-lang/atto-spec); coordinate [compiler parity](https://github.com/atto-lang/atto-compilers-parity-testing) and [platform conformance](https://github.com/atto-lang/atto-platform-conformance). Track unsupported features explicitly across Java, Rust, LLVM, Forge, .NET, Cranelift, Wasm, JS and Wasmtime where applicable.
 - Record exact source/head/tree SHA, toolchain, commands, executed steps, fixture counts, negative controls, artifact digests and receipt URLs. Zero-step/no-runner CI is NOT_EXECUTED. Never infer success from a green empty job. Use an authorized mirror only under source-export policy, without secrets or cross-org checkout.
 - Separate unit tests, guest execution, bounded model checking, solver results and machine-checked proofs. Document assumptions and bounds; UNKNOWN is not PASS.
-- Preserve actor isolation, cancellation cleanup, deterministic ownership and strict AOT/zero-GC targets where applicable. Reject unsupported paths rather than silently falling back.
+- Preserve Mini’s actor-free boundary, cancellation cleanup, deterministic ownership and strict AOT/zero-GC targets where applicable. Reject unsupported paths rather than silently falling back.
 - At handoff, update this roadmap with completed phase, remaining tasks, exact PRs/SHAs, reproducible evidence and the next smallest independently testable task. Do not mark a feature complete merely because a PR exists.
 
 <!-- shared-stdlib:begin -->

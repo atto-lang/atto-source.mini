@@ -113,6 +113,17 @@ if "$compiler" emit-object < tests/conformance/atto-scalar-v1/removed-modulo.att
 fi
 test ! -s "$tmp/modulo.o"
 
+# Profile probes vary only the module of the supported identity import.
+# They do not define new library APIs. Require frontend rejection, not a crash.
+for module in actor supervisor theatre tenant_vm; do
+  source="import fnc identity from core.$module; pub fnc main():int{return identity(42);}"
+  status=0
+  "$compiler" emit-object <<< "$source" > "$tmp/profile.o" 2> "$tmp/profile.err" || status=$?
+  test "$status" = 1
+  grep -Eq '^E_MINI_(PARSE|IMPORT|PROFILE):' "$tmp/profile.err"
+  test ! -s "$tmp/profile.o"
+done
+
 # Fail closed: malformed, unsupported or oversized input emits no object.
 for source in \
   'define actor A as end' \
