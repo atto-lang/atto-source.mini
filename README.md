@@ -6,6 +6,14 @@ These exclusions apply to every Mini target and build configuration. Compiler fl
 
 Atto Mini is the actor-free, strict native AOT distribution of AttoLang. It uses Rust for the compiler and Cranelift for native object generation. It targets small downloads, low startup latency and deterministic ownership-based memory management.
 
+## Guest execution requirements
+
+Mini requires **full guest AOT** in development, debugging and production. Cranelift runs only at build time. The linked guest must run without the compiler. Reject unsupported paths before emitting executable code. Sealed Mini images forbid interpreters, first-use compilation, JIT optimization and JIT instrumentation.
+
+[Guest linkage](https://github.com/atto-lang/atto-spec/blob/main/language/package-linkage-profiles-v1.md) and call dispatch are separate decisions. Mini requires static guest linkage. A call may select among targets already compiled into the image, subject to frontend support. This grants no permission to load new guest code, rebind code or upgrade actors.
+
+Verify the linked executable independently of the compiler. Check guest and whole-process zero-GC requirements separately.
+
 ## Non-negotiable architecture
 
 - Sealed full guest AOT: compile, link and execute a native program without runtime source compilation, JIT, interpreter, executable patching or implicit dynamic fallback. The compiler itself is not part of the guest.

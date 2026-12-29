@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 for path in Cargo.toml src/main.rs compiler/frontend/README.md compiler/ownership/README.md compiler/codegen/cranelift/README.md verification/smt/checked_add_i64.smt2 verification/tla/ResourceLifecycle.tla; do test -f "$path"; done
+# Keep the distribution boundary visible before any feature descriptions.
+head -n 5 README.md | grep -Fxq '**No actors, no supervisors, no Atto Theatre, and no tenant VMs.**' || {
+  echo "Mini README must open with all four runtime exclusions" >&2
+  exit 1
+}
 python3 -m unittest discover -s ci -p 'test_library_profile.py'
 python3 ci/audit_library_profile.py
 packages="$(cargo tree -e normal --prefix none --format '{p}')"
