@@ -1,20 +1,23 @@
 # CPU cache locality and single-threaded scheduler parity
 
-Owner-directed backend implementation target, 2026-12-09. Canonical shared contract: [atto-spec #603](https://github.com/atto-lang/atto-spec/pull/603), [merged threading contract #95](https://github.com/atto-lang/atto-spec/pull/95), [NUMA proposal #537](https://github.com/atto-lang/atto-spec/pull/537), [LLVM reference #1932](https://github.com/atto-lang/atto-source.llvm/pull/1932). This document records requirements, not implemented support.
+The shared scheduling references are [atto-spec #603](https://github.com/atto-lang/atto-spec/pull/603), [merged threading contract #95](https://github.com/atto-lang/atto-spec/pull/95), [NUMA proposal #537](https://github.com/atto-lang/atto-spec/pull/537), [LLVM reference #1932](https://github.com/atto-lang/atto-source.llvm/pull/1932). Only the non-actor requirements below apply to Mini.
 
-## Both execution modes
+## Mini scope
 
-- Normalize `atto run --single-threaded app.atto`, `--max-threads-per-space=1`, and `--mode=single-threaded` before startup; `atto build --single-threaded` embeds a non-relaxable AOT policy. Reject unsupported configurations before guest execution; no silent no-op.
-- Single-threaded means at most one guest-executing OS thread per mutable memory space across ROOT, DATA, CONTROL, WAKE, task, callbacks and mutable guest access. No intra-space stealing or extra guest carrier. Independent private spaces may execute concurrently; shared aliases coalesce or reject. Host-only I/O may enqueue events without touching guest storage. Preserve await, timers, cooperative yield, cancellation, cleanup, serial vs ordinary actors and CONTROL progress.
-- Parallel mode: sticky last-executing carrier, bounded local queues, same-core/L2/LLC/NUMA/remote ranking, package-qualified identifiers, immutable plans off hot path, no hot-path allocation, bounded age/backlog spill and independent global sweep (reference 3 locality batches then 1 global, <=63 candidates, <=512 lanes). Every peer covered within 4(n-1) valid opportunities for stable span n; not a wall-clock guarantee. Reject or fall back safely for stale/unknown topology; never cross an authorized scheduler domain or violate pinned/strict placement. No ownership authority derived from affinity.
-- Preserve generation-fenced execution leases, queue credits, actor isolation, supervisor lifecycle, FFI/loan pins and existing mailbox contracts. Do not move heap pages or promise strict NUMA without a separate verified allocation policy.
+**No actors, no supervisors, no Atto Theatre, and no tenant VMs.** Actor isolation, supervisor lifecycle, mailbox delivery, CONTROL progress and two-actor benchmarks belong to actor-capable distributions. Record these cases as outside Mini’s scope. They are neither successful Mini tests nor pending features.
 
-## Backend-specific integration
+## Current execution
 
-Minimal profile: report supported guest operations precisely, preserve cooperative single-lane execution, reject unavailable scheduler features explicitly.
+The scalar AOT guest runs synchronously. Mini Core must start no workers or event loop. Reject unsupported scheduler options before guest execution. Test with scalar calls, checked arithmetic and negative import cases.
 
-## Qualification and telemetry
+## Future non-actor concurrency
 
-Report parser, policy lowering, runtime, compiled guest, AOT and hardware placement independently. Test aliases/conflicts, startup rejection, two CPU-bound actors, thread identity and maximum simultaneous guest threads, async progress, callback/alias denial, cancellation, no intra-space steal, stale inventory, pinned lanes, global coverage, queue age and CONTROL progress. Include intentionally broken extra-carrier and duplicate-execution controls. Record exact head, artifact SHA, actual test steps and target. Zero-step/queued/skipped = NOT_EXECUTED; no claim of full parity. Measure affinity hits, spills, migrations, cache misses, remote accesses and p99 against unpinned and Go baselines. No unmeasured speedup claims.
+If Mini gains optional tasks, enforce at most one guest-executing thread per mutable memory space in single-threaded mode. Include callbacks and shared aliases in that limit. Preserve cancellation, cleanup, FFI pins and ownership rules. Reject conflicting policies before execution.
 
-Track shared fixtures and receipts in https://github.com/atto-lang/atto-platform-conformance. CLI tracker https://github.com/atto-lang/atto-cli/issues/3.
+If implemented, normalize `--single-threaded`, `--max-threads-per-space=1` and `--mode=single-threaded` before startup. A single-threaded AOT policy cannot be relaxed at runtime. Host I/O may enqueue events without touching guest storage.
+
+For any future parallel mode, keep placement within authorized domains, bound locality searches and maintain fair global progress. Test stale topology, pinned lanes, duplicate execution, extra threads and cancellation with non-actor tasks. Report measured placement, migrations, cache misses and latency separately from semantic correctness.
+
+The shared reference plan prefers the last carrier, then same-core, L2, LLC, NUMA and remote peers. Build immutable plans outside the hot path and avoid allocation during scheduling. The reference alternates three locality batches with one global sweep, considers up to 63 candidates across at most 512 lanes and covers every peer within 4(n−1) valid opportunities for stable span n. This is a fairness target, not a timing guarantee. Affinity grants no ownership rights or permission to move memory.
+
+Record the exact source revision, artifact digest, target and executed cases in [platform conformance](https://github.com/atto-lang/atto-platform-conformance). Queued, skipped and zero-step jobs remain unexecuted. Track CLI policy in [atto-cli #3](https://github.com/atto-lang/atto-cli/issues/3).

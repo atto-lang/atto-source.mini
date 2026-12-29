@@ -3,6 +3,7 @@ name = "atto-mini"
 version = "0.1.0"
 edition = "2024"
 publish = false
+description = "Native AOT compiler for Atto Mini without actors, supervisors, Atto Theatre or tenant VMs"
 
 # Match the existing Atto Cranelift backend's pinned direct version.
 # No JIT, Wasmtime, LLVM, or actor runtime dependency.
