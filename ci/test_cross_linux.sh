@@ -26,6 +26,9 @@ run_guest() {
   grep -Fq "$machine" "$tmp/header"
   nm -u "$tmp/guest" > "$tmp/undefined"
   test ! -s "$tmp/undefined"
+  local kind=entry
+  if [[ $start == ci/checked_abi.c ]]; then kind=probe; fi
+  python3 ci/audit_guest.py "$tmp/guest" "$kind"
   timeout 10 "${runner[@]}" "$tmp/guest" || actual=$?
   if [[ $actual != "$expected" ]]; then
     echo "$arch expected $expected, got $actual for $source" >&2

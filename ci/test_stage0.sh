@@ -2,6 +2,7 @@
 set -euo pipefail
 test "$(uname -s):$(uname -m)" = Linux:x86_64
 compiler="$(realpath target/release/atto-mini)"
+python3 -m unittest discover -s ci -p test_guest_audit.py
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 
@@ -10,6 +11,7 @@ run_contract_case() {
   "$compiler" emit-object < "$fixture" > "$tmp/contract.o"
   cc -c runtime/linux_x86_64_start.S -o "$tmp/contract_start.o"
   ld -static -z noexecstack -o "$tmp/contract_guest" "$tmp/contract_start.o" "$tmp/contract.o"
+  python3 ci/audit_guest.py "$tmp/contract_guest" entry
   set +e; "$tmp/contract_guest"; local actual=$?; set -e
   test "$actual" = "$expected"
 }
@@ -19,6 +21,7 @@ printf 'fnc main(a:int,b:int)->int{return a+b;}\n' > "$tmp/add.atto"
 "$compiler" emit-object < "$tmp/add.atto" > "$tmp/add.o"
 cc -c runtime/linux_x86_64_test_add.S -o "$tmp/add_start.o"
 ld -static -z noexecstack -o "$tmp/add_guest" "$tmp/add_start.o" "$tmp/add.o"
+python3 ci/audit_guest.py "$tmp/add_guest" entry
 test -z "$(nm -u "$tmp/add_guest")"
 set +e; "$tmp/add_guest"; actual=$?; set -e
 test "$actual" = 0
@@ -28,6 +31,7 @@ printf 'fnc main(a:int,b:int)->int{return a/b;}\n' > "$tmp/div.atto"
 "$compiler" emit-object < "$tmp/div.atto" > "$tmp/div.o"
 cc -c runtime/linux_x86_64_test_div.S -o "$tmp/div_start.o"
 ld -static -z noexecstack -o "$tmp/div_guest" "$tmp/div_start.o" "$tmp/div.o"
+python3 ci/audit_guest.py "$tmp/div_guest" entry
 test -z "$(nm -u "$tmp/div_guest")"
 set +e; "$tmp/div_guest"; actual=$?; set -e
 test "$actual" = 0
@@ -38,6 +42,7 @@ printf 'fnc main(a:int,b:int)->int{return a-b*2;}\n' > "$tmp/submul.atto"
 "$compiler" emit-object < "$tmp/submul.atto" > "$tmp/submul.o"
 cc -c runtime/linux_x86_64_test_submul.S -o "$tmp/submul_start.o"
 ld -static -z noexecstack -o "$tmp/submul_guest" "$tmp/submul_start.o" "$tmp/submul.o"
+python3 ci/audit_guest.py "$tmp/submul_guest" entry
 set +e; "$tmp/submul_guest"; actual=$?; set -e
 test "$actual" = 0
 
@@ -46,6 +51,7 @@ printf 'fnc main(a:int,b:int)->int{return a/b;}\n' > "$tmp/divsuccess.atto"
 "$compiler" emit-object < "$tmp/divsuccess.atto" > "$tmp/divsuccess.o"
 cc -c runtime/linux_x86_64_test_div_success.S -o "$tmp/divsuccess_start.o"
 ld -static -z noexecstack -o "$tmp/divsuccess_guest" "$tmp/divsuccess_start.o" "$tmp/divsuccess.o"
+python3 ci/audit_guest.py "$tmp/divsuccess_guest" entry
 set +e; "$tmp/divsuccess_guest"; actual=$?; set -e
 test "$actual" = 0
 
@@ -54,6 +60,7 @@ printf 'fnc main(a:int,b:int)->int{return a*b;}\n' > "$tmp/mul.atto"
 "$compiler" emit-object < "$tmp/mul.atto" > "$tmp/mul.o"
 cc -c runtime/linux_x86_64_test_mul.S -o "$tmp/mul_start.o"
 ld -static -z noexecstack -o "$tmp/mul_guest" "$tmp/mul_start.o" "$tmp/mul.o"
+python3 ci/audit_guest.py "$tmp/mul_guest" entry
 set +e; "$tmp/mul_guest"; actual=$?; set -e
 test "$actual" = 0
 
@@ -62,6 +69,7 @@ printf 'fnc main()->int{return 2+3*4;}\n' > "$tmp/const.atto"
 "$compiler" emit-object < "$tmp/const.atto" > "$tmp/const.o"
 cc -c runtime/linux_x86_64_start.S -o "$tmp/const_start.o"
 ld -static -z noexecstack -o "$tmp/const_guest" "$tmp/const_start.o" "$tmp/const.o"
+python3 ci/audit_guest.py "$tmp/const_guest" entry
 test -z "$(nm -u "$tmp/const_guest")"
 set +e; "$tmp/const_guest"; actual=$?; set -e
 test "$actual" = 14
@@ -71,6 +79,7 @@ printf 'pub fnc main(): int { int x = 7; const int y = x * 6; return y; }\n' > "
 "$compiler" emit-object < "$tmp/locals.atto" > "$tmp/locals.o"
 cc -c runtime/linux_x86_64_start.S -o "$tmp/locals_start.o"
 ld -static -z noexecstack -o "$tmp/locals_guest" "$tmp/locals_start.o" "$tmp/locals.o"
+python3 ci/audit_guest.py "$tmp/locals_guest" entry
 set +e; "$tmp/locals_guest"; actual=$?; set -e
 test "$actual" = 42
 
@@ -83,6 +92,7 @@ printf 'pub fnc sum(x:int,y:int):int{return x+y;} pub fnc main():int{return sum(
 "$compiler" emit-object < "$tmp/call2.atto" > "$tmp/call2.o"
 cc -c runtime/linux_x86_64_start.S -o "$tmp/call2_start.o"
 ld -static -z noexecstack -o "$tmp/call2_guest" "$tmp/call2_start.o" "$tmp/call2.o"
+python3 ci/audit_guest.py "$tmp/call2_guest" entry
 set +e; "$tmp/call2_guest"; actual=$?; set -e
 test "$actual" = 42
 
@@ -91,6 +101,7 @@ printf 'pub fnc bump(x:int):int{return x+1;} pub fnc main():int{return bump(9223
 "$compiler" emit-object < "$tmp/callfail.atto" > "$tmp/callfail.o"
 cc -c runtime/linux_x86_64_start.S -o "$tmp/callfail_start.o"
 ld -static -z noexecstack -o "$tmp/callfail_guest" "$tmp/callfail_start.o" "$tmp/callfail.o"
+python3 ci/audit_guest.py "$tmp/callfail_guest" entry
 set +e; "$tmp/callfail_guest"; actual=$?; set -e
 test "$actual" = 99
 
