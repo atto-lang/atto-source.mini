@@ -3,6 +3,7 @@ name = "atto-mini"
 version = "0.1.0"
 edition = "2024"
 publish = false
+description = "Native AOT compiler for Atto Mini without actors, supervisors, Atto Theatre or tenant VMs"
 
 # Match the existing Atto Cranelift backend's pinned direct version.
 # No JIT, Wasmtime, LLVM, or actor runtime dependency.
@@ -17,3 +18,7 @@ cranelift-object = "=0.137.0"
 overflow-checks = true
 lto = "thin"
 strip = true
+
+[features]
+# Native-only by default to keep the toolchain small.
+cross-linux = ["cranelift-codegen/x86", "cranelift-codegen/arm64"]
