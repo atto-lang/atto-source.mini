@@ -24,10 +24,8 @@ and flags-2-env parity remain separate implementation and conformance gates.
 
 The source lock must use the independently approved tool/profile revision; the lock cannot choose an alternate policy snapshot. Mini outputs use the canonical `library/<layer>/...` mapping, never an alias or shadow root.
 
-## First scalar import (candidate; stacked on inventory guard)
+## First scalar import
 
-The compiler admits the single v2 typed import `import fnc identity from core.identity;`. It parses the exact pinned public shared source with its existing scalar frontend, resolves the call in HIR and emits through the existing MIR/native object path. All other import forms remain unsupported, including actor/scientific paths, aliases and packages; no filesystem fallback. The guest fixture must link and return 42, and negative fixtures must emit no object. The candidate now pins the merged shared-profile revision on common-source main; native execution is still required. No native execution is claimed until real CI runs. The scalar MIR now performs direct-call reachability elimination after validating all functions.
+The compiler accepts one typed import, `import fnc identity from core.identity;`. It parses the pinned shared source through the scalar frontend. Other modules, aliases and package imports are unsupported. There is no filesystem fallback.
 
-The scalar MIR now verifies every function before pruning, retains the transitive direct-call closure of the single exported entry, remaps function indices and re-verifies stack/arity metadata. It must not be generalized to hosted providers until initialization, cleanup, callback and indirect-edge roots are modeled. Native symbol inspection is required for the unused import optimization. These candidate tests are not yet executed.
-
-Native codegen uses the active Cranelift FunctionBuilder's mutable function reborrow when declaring a callee; directly borrowing the original context while the builder owns that borrow is invalid. Exact native compilation remains required.
+Before pruning, Mini validates every function. It retains direct calls reachable from the entry point and checks remapped function indices, stack depth and arity. This assumes a single root without callbacks, initialization or indirect calls. The Linux tests inspect symbols and execute direct and transitive imports. The cross-target harness executes the transitive case on AMD64 and emulated AArch64.

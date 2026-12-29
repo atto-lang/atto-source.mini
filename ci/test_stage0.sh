@@ -123,7 +123,6 @@ for source in \
   'fnc inc(x:int):int{return x;} fnc main():int{return missing(1);}' \
   'fnc inc(x:int):int{return x;} fnc main():int{return inc();}' \
   'fnc f():int{return g();} fnc g():int{return f();} fnc main():int{return f();}' \
-  'pub fnc main(int p): int { const int x = p; return x; }' \
   'pub fnc main(): int { int x = y; int y = 2; return x; }' \
   'pub fnc main(): int { int x = x + 1; return x; }' \
   'pub fnc main(): int { int x = 1; const int x = 2; return x; }' \
@@ -133,6 +132,11 @@ for source in \
   fi
   test ! -s "$tmp/rejected.o"
 done
+# Local v2 const is a fixed root, not a constexpr requirement.
+printf '%s\n' 'fnc pick(int n):int{const int x=n;return x;} pub fnc main():int{return pick(42);}' > "$tmp/runtime_const.atto"
+run_contract_case "$tmp/runtime_const.atto" 42
+printf '%s\n' 'fnc pick(int n):int{const int x=n+1;return 42;} pub fnc main():int{return pick(9223372036854775807);}' > "$tmp/runtime_const_trap.atto"
+run_contract_case "$tmp/runtime_const_trap.atto" 99
 echo 'STAGE4_PURE_CALL_AOT_PASS'
 
 # First actual builtin import: canonical source is compiled through HIR/MIR.
@@ -155,10 +159,12 @@ done
 nm --defined-only "$tmp/contract.o" | grep -Eq '[[:space:]]atto_mini_fn_[0-9]+_identity$'
 printf 'import fnc identity from core.identity; pub fnc main():int{return 42;}\n' > "$tmp/core-unused.atto"
 run_contract_case "$tmp/core-unused.atto" 42
-if nm --defined-only "$tmp/contract.o" | grep -Eq '[[:space:]]atto_mini_fn_[0-9]+_identity$'; then
+nm --defined-only "$tmp/contract.o" > "$tmp/symbols"
+if grep -Eq '[[:space:]]atto_mini_fn_[0-9]+_identity$' "$tmp/symbols"; then
   echo "unused builtin body survived AOT pruning" >&2; exit 1
 fi
-test -z "$(nm -u "$tmp/contract_guest")"
+nm -u "$tmp/contract_guest" > "$tmp/undefined"
+test ! -s "$tmp/undefined"
 printf 'import fnc identity from core.identity; fnc bridge(int x):int{return identity(x);} pub fnc main():int{int n=bridge(42);return n;}\n' > "$tmp/core-transitive.atto"
 run_contract_case "$tmp/core-transitive.atto" 42
 nm --defined-only "$tmp/contract.o" | grep -Eq '[[:space:]]atto_mini_fn_[0-9]+_identity$'

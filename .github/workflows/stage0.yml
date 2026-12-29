@@ -38,10 +38,11 @@ jobs:
           test "$(git -C "$common" rev-parse HEAD)" = 1e29ec38b5fb2511d95f1b0c89dd3a8841130dc0
           test "$(git -C "$common" rev-parse HEAD^{tree})" = dbf191b2f9bd37d3d22970831493f0d538a94a8c
           printf 'ATTO_COMMON_TOOL_ROOT=%s\nATTO_COMMON_TOOL_COMMIT=1e29ec38b5fb2511d95f1b0c89dd3a8841130dc0\n' "$common" >> "$GITHUB_ENV"
-      - name: Bootstrap lockfile and audit dependencies
+      - name: Verify committed lockfile and audit dependencies
         run: |
           set -euo pipefail
-          cargo generate-lockfile
+          test -f Cargo.lock
+          cargo metadata --locked --format-version 1 > /dev/null
           sha256sum Cargo.lock
           bash ci/audit_profile.sh
       - name: Test and build release compiler
@@ -51,3 +52,39 @@ jobs:
           cargo build --locked --release
       - name: Execute linked native guests and negative cases
         run: bash ci/test_stage0.sh
+  cross-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact source commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Verify commit and source tree
+        env:
+          EXPECTED_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse --verify HEAD)" = "$EXPECTED_HEAD_SHA"
+          SOURCE_TREE="$(git rev-parse 'HEAD^{tree}')"
+          test "$(git cat-file -t "$SOURCE_TREE")" = tree
+          test "$(git write-tree)" = "$SOURCE_TREE"
+          echo "SOURCE_COMMIT=$EXPECTED_HEAD_SHA"
+          echo "SOURCE_TREE=$SOURCE_TREE"
+      - name: Install ARM64 linker and emulator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu qemu-user
+      - name: Verify compiler dependencies and execute linked guests
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: |
+          set -euo pipefail
+          cargo tree --locked -e normal > "$RUNNER_TEMP/native-tree"
+          cargo tree --locked --features cross-linux -e normal > "$RUNNER_TEMP/cross-tree"
+          diff -u "$RUNNER_TEMP/native-tree" "$RUNNER_TEMP/cross-tree"
+          cargo test --locked --features cross-linux
+          cargo build --locked --features cross-linux
+          bash ci/test_cross_linux.sh

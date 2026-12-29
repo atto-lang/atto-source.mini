@@ -56,10 +56,12 @@ jobs:
           test "$(git -C "$common" rev-parse HEAD)" = 1e29ec38b5fb2511d95f1b0c89dd3a8841130dc0
           test "$(git -C "$common" rev-parse HEAD^{tree})" = dbf191b2f9bd37d3d22970831493f0d538a94a8c
           printf 'ATTO_COMMON_TOOL_ROOT=%s\nATTO_COMMON_TOOL_COMMIT=1e29ec38b5fb2511d95f1b0c89dd3a8841130dc0\n' "$common" >> "$GITHUB_ENV"
-      - name: Resolve and audit normal dependency graph
+      - name: Verify locked normal dependency graph
         run: |
           set -euo pipefail
-          cargo generate-lockfile
+          test -f Cargo.lock
+          cargo metadata --locked --format-version 1 > /dev/null
+          sha256sum Cargo.lock
           bash ci/audit_profile.sh
       - name: Unit tests and lint
         run: |
