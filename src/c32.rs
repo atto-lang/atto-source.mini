@@ -1,4 +1,4 @@
-//! Freestanding C for 32-bit data pointers. Only verified scalar MIR enters here.
+//! Freestanding C for 16- or 32-bit data pointers. Only verified scalar MIR enters here.
 use crate::mir::{Instruction as I, Program};
 use std::fmt::Write;
 
@@ -10,8 +10,9 @@ fn name(i: usize, entry: usize) -> String {
     }
 }
 
-pub fn emit(p: &Program) -> String {
-    let mut code = include_str!("c32.h").to_owned();
+pub fn emit(p: &Program, bytes: u8) -> String {
+    let mut code = format!("#define MINI_ABI_BYTES {bytes}\n");
+    code.push_str(include_str!("c32.h"));
     for prototypes in [true, false] {
         for (i, f) in p.functions.iter().enumerate() {
             let symbol = name(i, p.entry);

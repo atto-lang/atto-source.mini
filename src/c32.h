@@ -1,7 +1,7 @@
 /* Signed values travel as two's-complement bit patterns. All arithmetic
    uses unsigned C operations, including the magnitude of INT64_MIN. */
 typedef unsigned long long word;
-_Static_assert(__CHAR_BIT__==8 && sizeof(word)==8 && sizeof(void*)==4 && sizeof(int)==4,"C32 ABI");
+_Static_assert(__CHAR_BIT__==8 && sizeof(word)==8 && sizeof(void*)==MINI_ABI_BYTES && sizeof(int)==MINI_ABI_BYTES,"Mini ABI");
 #define SIGN (1ULL<<63)
 static inline int add(word a, word b, word *out) {
     word r=a+b;
