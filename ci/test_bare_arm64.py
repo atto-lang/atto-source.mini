@@ -134,6 +134,16 @@ def run(root, target, source, cases):
 
 def fixtures():
     yield SOURCE, CASES + list(differential_cases())
+    # Probe values around a 32-bit limb boundary. Check copies after owner release.
+    source = b"""fnc main(int a,int b,int c,int d):int{
+        int x=a; int y=b;
+        Borrow<int> r=borrow! x; BorrowMut<int> s=borrow! mut y;
+        int left=copy! r; int right=copy! s; drop! x; drop! y;
+        return left*right;
+    }"""
+    edges = [MIN, -(2**32+1), -2**32, -1, 0, 1, 2**31-1, 2**31, 2**32-1, 2**32, 2**32+1, MAX]
+    yield source, [((a,b,0,0), 0, a*b) if MIN <= a*b <= MAX
+                   else ((a,b,0,0), 1, SENTINEL) for a in edges for b in edges]
     for expression, op in [(b"a-b", lambda a,b: a-b), (b"-a", lambda a,b: -a)]:
         source = b"fnc main(int a,int b,int c,int d):int{return " + expression + b";}"
         tests = []

@@ -6,7 +6,7 @@ use crate::expr::{self, Expr as AstExpr, Op as AstOp};
  Literal(i64),Parameter(usize),Local(usize),Call(usize,Vec<Expr>),Neg(Box<Expr>),Binary(BinaryOp,Box<Expr>,Box<Expr>)
 }
 #[derive(Debug,Clone,PartialEq,Eq)] pub struct Expr{pub ty:Type,pub kind:ExprKind}
-#[derive(Debug,Clone,PartialEq,Eq)] pub struct Local{pub transfer:bool,pub name:String,pub ty:Type,pub initializer:Expr,pub is_const:bool}
+#[derive(Debug,Clone,PartialEq,Eq)] pub struct Local{pub loan:Option<crate::ownership::AccessKind>,pub transfer:bool,pub name:String,pub ty:Type,pub initializer:Expr,pub is_const:bool}
 #[derive(Debug,Clone,PartialEq,Eq)] pub struct Function{
  pub name:String,pub parameter_names:Vec<String>,pub locals:Vec<Local>,pub result:Expr
 }
@@ -20,7 +20,7 @@ pub fn lower(ast:&expr::Program)->Result<Program,String>{
   let mut nodes=0usize;let mut locals=Vec::with_capacity(function.locals.len());
   for (i,local) in function.locals.iter().enumerate(){
    let initializer=lower_expr(&local.initializer,&function.params,i,&function.locals,ast)?;
-   locals.push(Local{transfer:local.transfer,name:local.name.clone(),ty:Type::I64,initializer,is_const:local.is_const});
+   locals.push(Local{loan:local.loan,transfer:local.transfer,name:local.name.clone(),ty:Type::I64,initializer,is_const:local.is_const});
    nodes+=1;if nodes>512{return Err("E_MINI_HIR: node budget exceeded".into());}
   }
   let result=lower_expr(&function.result,&function.params,function.locals.len(),&function.locals,ast)?;
@@ -122,14 +122,31 @@ fn verify_lifetimes(locals: &[Local], result: &Expr, drops: &[(usize, usize)]) -
     let mut events = Vec::new();
     let mut pending = drops.iter().copied().peekable();
     for (owner, local) in locals.iter().enumerate() {
-        if local.transfer {
+        if let Some(kind) = local.loan {
+            let ExprKind::Local(source) = local.initializer.kind else {
+                return Err("E_MINI_OWNERSHIP: expected local owner".into());
+            };
+            if source >= owner || locals[source].loan.is_some() ||
+                (kind == crate::ownership::AccessKind::Mutable && locals[source].is_const) {
+                return Err("E_MINI_OWNERSHIP: invalid loan source".into());
+            }
+            events.push(Operation::Borrow { owner: source, loan: owner, kind });
+        } else if local.transfer {
             let ExprKind::Local(from) = local.initializer.kind else {
                 return Err("E_MINI_OWNERSHIP: transfer requires a local".into());
             };
             if from >= owner { return Err("E_MINI_OWNERSHIP: premature transfer".into()); }
             events.push(Operation::Move { from, to: owner });
         } else {
-            reads(&local.initializer, &mut events);
+            // The only admitted view use is a whole copy! initializer.
+            if let ExprKind::Local(slot) = local.initializer.kind
+                && locals[slot].loan.is_some()
+                && let ExprKind::Local(source) = locals[slot].initializer.kind
+            {
+                events.push(Operation::ReadThrough { owner: source, loan: slot });
+            } else {
+                reads(&local.initializer, &mut events);
+            }
             events.push(Operation::Create { owner });
         }
         while let Some((boundary, slot)) = pending.peek().copied() {
@@ -203,6 +220,52 @@ mod transfer_tests {
     fn malformed_or_unsupported_operands_are_rejected() {
         for bad in ["take!x","take ! x","move!! x","copy!! x","take! (x)","move! x+1","copy! 1","rt take x"] {
             assert!(check(&format!("int y={bad}; return y;")).is_err(), "{bad}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod scalar_loans {
+    use super::*;
+
+    fn check(body: &str) -> Result<Program, String> {
+        let src = format!("fnc dead(int p):int{{{body}}} fnc main():int{{return 42;}}");
+        lower(&expr::parse_program(&src)?)
+    }
+
+    #[test]
+    fn last_copy_releases_exclusive_and_shared_views() {
+        check("int x=p; Borrow<int> a=borrow! x; Borrow<int> b=borrow! x;
+               int y=copy! a; int z=copy! b; BorrowMut<int> c=borrow! mut x;
+               int w=copy! c; int t=move! x; return y+z+w+t;").unwrap();
+        check("const int x=p; const Borrow<int> a=borrow! x; int y=copy! a;
+               drop! x; return y;").unwrap();
+    }
+
+    #[test]
+    fn loans_reject_conflicts_before_dead_code_pruning() {
+        for body in [
+            "int x=p; Borrow<int> a=borrow! x; drop! x; int y=copy! a; return y;",
+            "int x=p; Borrow<int> a=borrow! x; int t=take! x; int y=copy! a; return y;",
+            "int x=p; BorrowMut<int> a=borrow! mut x; int t=x; int y=copy! a; return y;",
+            "int x=p; Borrow<int> a=borrow! x; BorrowMut<int> b=borrow! mut x; int y=copy! a; return y;",
+            "int x=p; BorrowMut<int> a=borrow! mut x; BorrowMut<int> b=borrow! mut x; int y=copy! a; return y;",
+            "int x=p; BorrowMut<int> a=borrow! mut x; Borrow<int> b=borrow! x; int y=copy! a; return y;",
+            "const int x=p; BorrowMut<int> a=borrow! mut x; return 0;",
+            "int x=p; drop! x; Borrow<int> a=borrow! x; return 0;",
+            "int x=p; Borrow<int> a=borrow! x; return a;",
+            "int x=p; Borrow<int> a=borrow! x; int y=take! a; return y;",
+            "int x=p; Borrow<int> a=borrow! x; drop! a; return 0;",
+        ] {
+            assert!(check(body).unwrap_err().starts_with("E_MINI_OWNERSHIP:"), "{body}");
+        }
+    }
+
+    #[test]
+    fn reject_wrong_loan_type_or_spelling() {
+        for init in ["Borrow<int> a=borrow! mut x", "BorrowMut<int> a=borrow! x",
+                     "Borrow<int> a=borrow!x", "int a=borrow! x", "Borrow<int> a=x"] {
+            assert!(check(&format!("int x=p; {init}; return 0;")).is_err());
         }
     }
 }
