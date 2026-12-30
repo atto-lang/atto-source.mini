@@ -28,8 +28,13 @@ pub fn emit(p: &Program, bytes: u8) -> String {
             let mut top = 0;
             for &ins in &f.instructions {
                 match ins {
-                    I::IfEq => {
-                        code.push_str(" if (s[0]==s[1]) {\n");
+                    I::If(op) => {
+                        // Bias unsigned bit patterns into signed order.
+                        code.push_str(match op {
+                            crate::expr::Compare::Eq => " if (s[0]==s[1]) {\n",
+                            crate::expr::Compare::Lt => " if ((s[0]^SIGN)<(s[1]^SIGN)) {\n",
+                            crate::expr::Compare::Gt => " if ((s[0]^SIGN)>(s[1]^SIGN)) {\n",
+                        });
                         top = 0;
                         continue;
                     }

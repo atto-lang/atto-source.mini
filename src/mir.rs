@@ -1,9 +1,10 @@
 //! Typed scalar MIR with SSA locals and statically resolved pure-call instructions.
+use crate::expr::{Compare,Guard};
 use crate::hir::{self,BinaryOp,Expr,ExprKind,Type};
 const MAX_CALLS_PER_FUNCTION:usize=64;
 #[derive(Debug,Clone,Copy,PartialEq,Eq)]
 pub enum Instruction{
- IfEq, ReturnArm,
+ If(Compare), ReturnArm,
  ConstI64(i64),LoadParameter(usize),LoadLocal(usize),StoreLocal(usize),
  Call{function:usize,argc:usize},NegChecked,AddChecked,SubChecked,MulChecked,DivChecked
 }
@@ -48,11 +49,17 @@ pub fn lower(hir:&hir::Program)->Result<Program,String>{
   if f.parameter_names.len()>4||f.locals.len()>64{return Err("E_MINI_MIR: function resource limit exceeded".into());}
   let mut code=Vec::new();
   for (i,local) in f.locals.iter().enumerate(){emit_expr(&local.initializer,f.parameter_names.len(),i,&mut code)?;code.push(Instruction::StoreLocal(i));}
-  for [left,right,value] in &f.guards {
-   for e in [left,right] {emit_expr(e,f.parameter_names.len(),f.locals.len(),&mut code)?;}
-   code.push(Instruction::IfEq);
-   emit_expr(value,f.parameter_names.len(),f.locals.len(),&mut code)?;
-   code.push(Instruction::ReturnArm);
+  for step in &f.guards {
+   match step {
+    Guard::Test(op,left,right)=>{
+     for e in [left,right] {emit_expr(e,f.parameter_names.len(),f.locals.len(),&mut code)?;}
+     code.push(Instruction::If(*op));
+    }
+    Guard::Return(value)=>{
+     emit_expr(value,f.parameter_names.len(),f.locals.len(),&mut code)?;
+     code.push(Instruction::ReturnArm);
+    }
+   }
   }
   emit_expr(&f.result,f.parameter_names.len(),f.locals.len(),&mut code)?;
   resolve_versions(&mut code, &f.locals)?;
@@ -123,8 +130,8 @@ pub fn fold_constants(code:&[Instruction],local_count:usize)->Result<Vec<Instruc
  let mut output=Vec::with_capacity(code.len());
  for ins in code{
   match *ins{
-   Instruction::IfEq | Instruction::ReturnArm => {
-    let required = if *ins == Instruction::IfEq {2} else {1};
+   Instruction::If(_) | Instruction::ReturnArm => {
+    let required = if matches!(ins,Instruction::If(_)) {2} else {1};
     if stack.len()!=required {return Err("E_MINI_MIR: invalid guard operands".into());}
     for (expr,_) in stack.drain(..) {output.extend(expr);}
     output.push(*ins);
@@ -176,13 +183,13 @@ pub fn fold_constants(code:&[Instruction],local_count:usize)->Result<Vec<Instruc
 
 pub fn verify_stack(code:&[Instruction],params:usize,locals:usize,arities:&[usize])->Result<usize,String>{
  if code.len()>1024{return Err("E_MINI_MIR: instruction budget exceeded".into());}
- let mut arm=false;
+ let mut arm=0usize;
  let mut init=vec![false;locals];let(mut height,mut max)=(0usize,0usize);
  for ins in code{
   match ins{
-   Instruction::IfEq if !arm && height==2 && init.iter().all(|v| *v) => {arm=true;height=0;}
-   Instruction::ReturnArm if arm && height==1 => {arm=false;height=0;}
-   Instruction::IfEq | Instruction::ReturnArm => return Err("E_MINI_MIR: invalid guarded return".into()),
+   Instruction::If(_) if arm<64 && height==2 && init.iter().all(|v| *v) => {arm+=1;height=0;}
+   Instruction::ReturnArm if arm>0 && height==1 => {arm-=1;height=0;}
+   Instruction::If(_) | Instruction::ReturnArm => return Err("E_MINI_MIR: invalid guarded return".into()),
    Instruction::ConstI64(_)=>height+=1,
    Instruction::LoadParameter(i)=>{if *i>=params{return Err("E_MINI_MIR: parameter index out of range".into());}height+=1;}
    Instruction::LoadLocal(i)=>{if *i>=locals||!init[*i]{return Err("E_MINI_MIR: read before local initialization".into());}height+=1;}
@@ -198,7 +205,7 @@ pub fn verify_stack(code:&[Instruction],params:usize,locals:usize,arities:&[usiz
   }
   max=max.max(height);if max>256{return Err("E_MINI_MIR: stack budget exceeded".into());}
  }
- if arm||height!=1||init.iter().any(|x|!*x){return Err("E_MINI_MIR: invalid final stack or uninitialized local".into());}
+ if arm!=0||height!=1||init.iter().any(|x|!*x){return Err("E_MINI_MIR: invalid final stack or uninitialized local".into());}
  Ok(max)
 }
 
@@ -227,6 +234,10 @@ pub fn verify_stack(code:&[Instruction],params:usize,locals:usize,arities:&[usiz
  #[test]
  fn reject_invalid_guard_paths_before_pruning() {
     for body in [
+        "if 1 < 2 then if 3 > 4 then ^ 3; fi else ^ 4; fi",
+        "if 1 < 2 then ^ 1; else if 3 > 4 then ^ 2; else ^ missing(); fi fi",
+        "int x=1; drop! x; if 0 < 1 then ^ 2; else if 0 > 1 then ^ x; fi ^ 3; fi",
+        "if 1 < 2 < 3 then ^ 1; fi ^ 0;",
         "if 1 = 1 then return 2; fi return 3;",
         "if 1 = = 1 then return 2; fi return 3;",
         "if 1 eq 1 then return 2; fi",
@@ -244,8 +255,8 @@ pub fn verify_stack(code:&[Instruction],params:usize,locals:usize,arities:&[usiz
  fn reject_malformed_guard_mir() {
     use Instruction::*;
     let v=ConstI64(1);
-    for code in [vec![v,ReturnArm,v],vec![v,v,IfEq,v],vec![v,IfEq,v,ReturnArm,v],
-                 vec![v,v,IfEq,v,v,IfEq,v,ReturnArm,v],vec![v,v,IfEq,ReturnArm,v]] {
+    for code in [vec![v,ReturnArm,v],vec![v,v,If(Compare::Eq),v],vec![v,If(Compare::Eq),v,ReturnArm,v],
+                 vec![v,v,If(Compare::Eq),v,v,If(Compare::Eq),v,ReturnArm,v],vec![v,v,If(Compare::Eq),ReturnArm,v]] {
         assert!(verify_stack(&code,0,0,&[]).is_err());
     }
  }
