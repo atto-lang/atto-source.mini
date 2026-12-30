@@ -1,11 +1,13 @@
 """Direct ABI execution. No OS syscall emulation, reset handler or board model."""
 from pathlib import Path
+import argparse
+import random
 import subprocess
 import tempfile
 
 from elftools.elf.elffile import ELFFile
 from unicorn import Uc, UC_ARCH_ARM64, UC_MODE_ARM, UC_PROT_READ, UC_PROT_WRITE, UC_PROT_EXEC
-from unicorn import arm64_const as reg
+from unicorn import arm64_const as reg, riscv_const as rv, UC_ARCH_RISCV, UC_MODE_RISCV64
 
 from audit_guest import audit
 
@@ -35,30 +37,76 @@ CASES = [
 ]
 
 
-def execute(entry, address, code, args, status, value):
-    cpu = Uc(UC_ARCH_ARM64, UC_MODE_ARM)
+def differential_cases():
+    # Python integers model each checked operation before evaluating the next.
+    rng = random.Random(64)
+    for _ in range(256):
+        a, b = rng.randint(MIN, MAX), rng.randint(MIN, MAX)
+        c = rng.choice([0, 1, -1, 3, -7, 2**32+1, MIN, MAX])
+        d = rng.choice([0, 1, -1, 3, 2**32+1, MAX])
+        args = (a, b, c, d)
+        x = a + b
+        if not MIN <= x <= MAX:
+            yield args, 1, SENTINEL
+        elif not c:
+            yield args, 2, SENTINEL
+        else:
+            y = abs(x) // abs(c) * (-1 if (x < 0) != (c < 0) else 1)
+            if not MIN <= y <= MAX or not MIN <= y*d <= MAX:
+                yield args, 1, SENTINEL
+            else:
+                yield args, 0, y*d
+
+
+ABIS = {
+    "arm64": ("aarch64-unknown-none", "EM_AARCH64", UC_ARCH_ARM64, UC_MODE_ARM,
+              reg.UC_ARM64_REG_X0, reg.UC_ARM64_REG_SP, reg.UC_ARM64_REG_LR,
+              reg.UC_ARM64_REG_PC, reg.UC_ARM64_REG_W0),
+    "rv64": ("riscv64gc-unknown-none-elf", "EM_RISCV", UC_ARCH_RISCV, UC_MODE_RISCV64,
+             rv.UC_RISCV_REG_A0, rv.UC_RISCV_REG_SP, rv.UC_RISCV_REG_RA,
+             rv.UC_RISCV_REG_PC, rv.UC_RISCV_REG_A0),
+}
+
+
+SAVED = {
+    "arm64": [getattr(reg, f"UC_ARM64_REG_X{i}") for i in range(19, 30)],
+    "rv64": [getattr(rv, f"UC_RISCV_REG_S{i}") for i in range(12)],
+}
+
+
+def execute(target, entry, address, code, args, status, value):
+    _, _, arch, mode, first, sp, lr, pc, result_reg = ABIS[target]
+    cpu = Uc(arch, mode)
     cpu.mem_map(address & ~4095, 4096, UC_PROT_READ | UC_PROT_EXEC)
     cpu.mem_write(address, code)
+    # Unicorn RV64 fetches the return address before checking the stop PC.
+    cpu.mem_map(STOP, 4096, UC_PROT_READ | UC_PROT_EXEC)
     cpu.mem_map(TOP - 4096, 4096, UC_PROT_READ | UC_PROT_WRITE)
     cpu.mem_map(OUTPUT, 4096, UC_PROT_READ | UC_PROT_WRITE)
     cpu.mem_write(OUTPUT, SENTINEL.to_bytes(8, "little"))
     for i, arg in enumerate((*args, OUTPUT)):
-        cpu.reg_write(reg.UC_ARM64_REG_X0 + i, arg & MASK)
-    cpu.reg_write(reg.UC_ARM64_REG_SP, TOP)
-    cpu.reg_write(reg.UC_ARM64_REG_LR, STOP)
+        cpu.reg_write(first + i, arg & MASK)
+    for index in SAVED[target]:
+        cpu.reg_write(index, SENTINEL + index)
+    cpu.reg_write(sp, TOP)
+    cpu.reg_write(lr, STOP)
     cpu.emu_start(entry, STOP, count=10000)
+    for index in SAVED[target]:
+        if cpu.reg_read(index) != SENTINEL + index:
+            raise RuntimeError((target, args, "callee-saved register clobbered", index))
     result = int.from_bytes(cpu.mem_read(OUTPUT, 8), "little", signed=True)
-    actual = (cpu.reg_read(reg.UC_ARM64_REG_PC), cpu.reg_read(reg.UC_ARM64_REG_SP),
-              cpu.reg_read(reg.UC_ARM64_REG_W0), result)
+    actual = (cpu.reg_read(pc), cpu.reg_read(sp),
+              cpu.reg_read(result_reg), result)
     if actual != (STOP, TOP, status, value):
         raise RuntimeError((args, actual))
 
 
-def run(root):
+def run(root, target, source, cases):
+    triple, machine = ABIS[target][:2]
     compiler = "target/debug/atto-mini"
     obj, image = root / "guest.o", root / "guest.elf"
     obj.write_bytes(subprocess.check_output(
-        [compiler, "emit-object", "--target=aarch64-unknown-none"], input=SOURCE))
+        [compiler, "emit-object", "--target=" + triple], input=source))
     sysroot = subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip()
     linker = Path(sysroot) / "lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld"
     subprocess.run([linker, "-flavor", "gnu", "--image-base=0x10000", "-e",
@@ -66,7 +114,7 @@ def run(root):
     audit(image, direct=True)
     with image.open("rb") as stream:
         elf = ELFFile(stream)
-        if elf["e_machine"] != "EM_AARCH64" or not elf.little_endian or elf.elfclass != 64:
+        if elf["e_machine"] != machine or not elf.little_endian or elf.elfclass != 64:
             raise ValueError("wrong ELF ABI")
         allocated = [s for s in elf.iter_sections() if s["sh_flags"] & 2]
         if len(allocated) != 1 or allocated[0].name != ".text" or allocated[0]["sh_flags"] != 6:
@@ -76,11 +124,24 @@ def run(root):
         symbol, = elf.get_section_by_name(".symtab").get_symbol_by_name("atto_mini_eval")
         if entry != symbol["st_value"] or (address & 4095) + len(code) > 4096:
             raise ValueError("unexpected entry or oversized fixture")
-        for case in CASES:
-            execute(entry, address, code, *case)
-        print("Freestanding ARM64:", len(CASES), "ABI cases passed,", len(code), "code bytes")
+        for case in cases:
+            execute(target, entry, address, code, *case)
+        print("Freestanding", target, len(cases), "ABI cases passed,", len(code), "code bytes")
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--target", choices=ABIS, default="arm64")
     with tempfile.TemporaryDirectory() as directory:
-        run(Path(directory))
+        target = parser.parse_args().target
+        run(Path(directory), target, SOURCE, CASES + list(differential_cases()))
+        for expression, op in [(b"a-b", lambda a,b: a-b), (b"-a", lambda a,b: -a)]:
+            source = b"fnc main(int a,int b,int c,int d):int{return " + expression + b";}"
+            tests = []
+            edges = (MIN, MIN+1, -1, 0, 1, MAX-1, MAX)
+            for a in edges:
+                for b in (edges if expression == b"a-b" else [0]):
+                    result = op(a,b)
+                    expected = (0,result) if MIN <= result <= MAX else (1,SENTINEL)
+                    tests.append(((a,b,0,0), *expected))
+            run(Path(directory), target, source, tests)
