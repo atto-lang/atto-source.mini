@@ -86,7 +86,7 @@ unimplemented.
 ### Conditional returns
 
 After local declarations, writes and drops, a function may finish with
-a sequence of equality guards and a required fallback.
+nested return guards and a required fallback. Use `return` or statement-position `^`.
 
 ```atto
 fnc main(int a, int b):int {
@@ -97,8 +97,16 @@ fnc main(int a, int b):int {
 
 Each condition evaluates left to right. Only the selected return runs.
 All arms undergo ownership, call and constant arithmetic checks before
-pruning. Conditions compare signed 64-bit values. Nested statements,
-branch-local declarations and loops are outside this source subset.
+pruning. Conditions compare signed 64-bit values with `eq`, `==`, `<` or `>`.
+Use `elif` for a chained comparison. Same-line `else if` and `elseif` are aliases.
+An `if` on the line after `else` starts a nested statement with its own `fi`.
+Each nested arm must return. Branch-local declarations and loops remain
+outside this source subset.
+
+On Linux AMD64, run `python3 ci/test_return_parity.py --attoc /path/to/attoc`
+after building Mini. The test compares the same source against independent
+expected results in linked Mini binaries and Rust compiler WebAssembly
+guests. Without `--attoc` it checks Mini alone.
 
 ### Control-flow ownership verification
 

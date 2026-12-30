@@ -1,5 +1,5 @@
 //! Typed actor-free HIR with resolved pure-function call graph.
-use crate::expr::{self, Expr as AstExpr, Op as AstOp};
+use crate::expr::{self, Guard, Expr as AstExpr, Op as AstOp};
 #[derive(Debug,Clone,Copy,PartialEq,Eq)] pub enum Type{I64}
 #[derive(Debug,Clone,Copy,PartialEq,Eq)] pub enum BinaryOp{Add,Sub,Mul,Div}
 #[derive(Debug,Clone,PartialEq,Eq)] pub enum ExprKind{
@@ -8,7 +8,7 @@ use crate::expr::{self, Expr as AstExpr, Op as AstOp};
 #[derive(Debug,Clone,PartialEq,Eq)] pub struct Expr{pub ty:Type,pub kind:ExprKind}
 #[derive(Debug,Clone,PartialEq,Eq)] pub struct Local{pub write_to:Option<usize>,pub loan:Option<crate::ownership::AccessKind>,pub transfer:bool,pub name:String,pub ty:Type,pub initializer:Expr,pub is_const:bool}
 #[derive(Debug,Clone,PartialEq,Eq)] pub struct Function{
- pub guards:Vec<[Expr;3]>,
+ pub guards:Vec<Guard<Expr>>,
  pub name:String,pub parameter_names:Vec<String>,pub locals:Vec<Local>,pub result:Expr
 }
 #[derive(Debug,Clone,PartialEq,Eq)] pub struct Program{pub functions:Vec<Function>,pub entry:usize,pub max_call_depth:usize}
@@ -27,8 +27,11 @@ pub fn lower(ast:&expr::Program)->Result<Program,String>{
   let result=lower_expr(&function.result,&function.params,function.locals.len(),&function.locals,ast)?;
   let lower_guard = |e| lower_expr(e,&function.params,function.locals.len(),&function.locals,ast);
   let mut guards = Vec::new();
-  for [a,b,value] in &function.guards {
-   guards.push([lower_guard(a)?,lower_guard(b)?,lower_guard(value)?]);
+  for step in &function.guards {
+   guards.push(match step {
+    Guard::Test(op,a,b)=>Guard::Test(*op,lower_guard(a)?,lower_guard(b)?),
+    Guard::Return(v)=>Guard::Return(lower_guard(v)?),
+   });
   }
   verify_lifetimes(&locals,&guards,&result,&function.drops)?;
   functions.push(Function{guards,name:function.name.clone(),parameter_names:function.params.clone(),locals,result});
@@ -36,7 +39,12 @@ pub fn lower(ast:&expr::Program)->Result<Program,String>{
  let mut edges=vec![Vec::<usize>::new();functions.len()];
  for (i,f) in functions.iter().enumerate(){
   for local in &f.locals{collect_calls(&local.initializer,&mut edges[i]);}
-  for e in f.guards.iter().flatten(){collect_calls(e,&mut edges[i]);}
+  for step in &f.guards {
+   match step {
+    Guard::Test(_,a,b)=>{collect_calls(a,&mut edges[i]);collect_calls(b,&mut edges[i]);}
+    Guard::Return(v)=>collect_calls(v,&mut edges[i]),
+   }
+  }
   collect_calls(&f.result,&mut edges[i]);
  }
  let mut state=vec![0u8;functions.len()];
@@ -115,7 +123,7 @@ fn lower_expr(ast:&AstExpr,params:&[String],visible_locals:usize,decls:&[expr::L
 
 // Verify every function before reachability pruning or constant folding.
 // Scalar copies are independent. A logical drop has no runtime destructor.
-fn verify_lifetimes(locals: &[Local], guards: &[[Expr;3]], result: &Expr, drops: &[(usize, usize)]) -> Result<(), String> {
+fn verify_lifetimes(locals: &[Local], guards: &[Guard<Expr>], result: &Expr, drops: &[(usize, usize)]) -> Result<(), String> {
     use crate::ownership::{finish_scope, Operation};
     fn reads(expr: &Expr, events: &mut Vec<Operation>) {
         match &expr.kind {
@@ -175,18 +183,31 @@ fn verify_lifetimes(locals: &[Local], guards: &[[Expr;3]], result: &Expr, drops:
     }
     if pending.next().is_some() { return Err("E_MINI_OWNERSHIP: invalid drop order".into()); }
     use crate::ownership::flow::{check, Block, Exit};
-    let mut ranges = Vec::new();
+    let mut ranges: Vec<(std::ops::Range<usize>,Exit)> = Vec::new();
     let mut start = 0;
-    for [left,right,value] in guards {
-        reads(left,&mut events);
-        reads(right,&mut events);
+    let mut pending: Vec<usize> = Vec::new();
+    let mut exits = 1;
+    for step in guards {
         let i = ranges.len();
-        ranges.push((start..events.len(), Exit::Branch(i+1,i+2)));
-        start = events.len();
-        reads(value,&mut events);
-        ranges.push((start..events.len(), Exit::Return));
+        let exit = match step {
+            Guard::Test(_,left,right) => {
+                reads(left,&mut events);
+                reads(right,&mut events);
+                pending.push(i);
+                Exit::Branch(i+1,usize::MAX)
+            }
+            Guard::Return(value) => {
+                reads(value,&mut events);
+                let test = pending.pop().ok_or("E_MINI_HIR: missing guard")?;
+                ranges[test].1 = Exit::Branch(test+1,i+1);
+                exits += 1;
+                Exit::Return
+            }
+        };
+        ranges.push((start..events.len(),exit));
         start = events.len();
     }
+    if !pending.is_empty() {return Err("E_MINI_HIR: missing guard arm".into());}
     reads(result, &mut events);
     ranges.push((start..events.len(),Exit::Return));
     let blocks: Vec<_> = ranges.into_iter().map(|(range,exit)| Block {
@@ -199,7 +220,7 @@ fn verify_lifetimes(locals: &[Local], guards: &[[Expr;3]], result: &Expr, drops:
         Operation::Drop { owner } => Some(*owner),
         _ => None,
     }).skip(drops.len());
-    if paths.len() != guards.len()+1 || paths.iter().any(|p| !implicit.clone().eq(p.owners.iter().copied())) {
+    if paths.len() != exits || paths.iter().any(|p| !implicit.clone().eq(p.owners.iter().copied())) {
         return Err("E_MINI_OWNERSHIP: cleanup plans disagree".into());
     }
     Ok(())

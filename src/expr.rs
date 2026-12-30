@@ -8,6 +8,13 @@ const MAX_FUNCTIONS: usize = 32;
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Token { EqEq, BorrowBang, DropBang, Transfer, CopyBang, Word(String), Number(String), Punct(char), Arrow }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Compare { Eq, Lt, Gt }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Guard<T> {
+    Test(Compare, T, T),
+    Return(T),
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Op { Add, Sub, Mul, Div }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Expr {
@@ -18,7 +25,7 @@ pub enum Expr {
 pub struct LocalDecl { pub write_to: Option<usize>, pub loan: Option<crate::ownership::AccessKind>, pub transfer: bool, pub name: String, pub initializer: Expr, pub is_const: bool }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionDecl {
-    pub guards: Vec<[Expr; 3]>,
+    pub guards: Vec<Guard<Expr>>,
     // (number of locals already initialized, local slot), in source order.
     pub drops: Vec<(usize, usize)>,
     pub name: String, pub params: Vec<String>, pub locals: Vec<LocalDecl>, pub result: Expr,
@@ -41,6 +48,12 @@ impl Parser {
                 b if b.is_ascii_alphabetic()||b==b'_' => {
                     i+=1; while i<bytes.len()&&(bytes[i].is_ascii_alphanumeric()||bytes[i]==b'_'){i+=1;}
                     let word=&source[start..i];
+                    if word=="if" && matches!(tokens.last(),Some(Token::Word(w)) if w=="else")
+                        && source[..start].rsplit_once("else").is_some_and(|(_,gap)|!gap.contains('\n')) {
+                        tokens.pop();
+                        tokens.push(Token::Word("elif".into()));
+                        continue;
+                    }
                     if matches!(word,"drop"|"take"|"move"|"copy"|"borrow") && bytes.get(i)==Some(&b'!') {
                         i+=1;
                         if !bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
@@ -57,7 +70,7 @@ impl Parser {
                 }
                 b'=' if bytes.get(i+1)==Some(&b'=') => {i+=2;tokens.push(Token::EqEq);}
                 b'-' if bytes.get(i+1)==Some(&b'>') => {i+=2;tokens.push(Token::Arrow);}
-                b'+'|b'-'|b'*'|b'/'|b'('|b')'|b'{'|b'}'|b';'|b':'|b','|b'='|b'.'|b'<'|b'>' => {
+                b'^'|b'+'|b'-'|b'*'|b'/'|b'('|b')'|b'{'|b'}'|b';'|b':'|b','|b'='|b'.'|b'<'|b'>' => {
                     i+=1;tokens.push(Token::Punct(bytes[start] as char));
                 }
                 _=>return Err("E_MINI_PARSE: unsupported token".into()),
@@ -147,35 +160,65 @@ impl Parser {
                 drops.push((self.locals.len(),slot));
             }
             let mut guards = Vec::new();
-            let result = loop {
-                if !matches!(self.peek(), Some(Token::Word(w)) if w == "if") {
-                    break self.return_value()?;
-                }
-                self.at += 1;
-                let left = self.parse_expr(0)?;
-                if self.peek() == Some(&Token::EqEq) {
-                    self.at += 1;
-                } else {
-                    self.expect_word("eq")?;
-                }
-                let right = self.parse_expr(0)?;
-                self.expect_word("then")?;
-                guards.push([left, right, self.return_value()?]);
-                if matches!(self.peek(), Some(Token::Word(w)) if w == "else") {
-                    self.at += 1;
-                    let fallback = self.return_value()?;
-                    self.expect_word("fi")?;
-                    break fallback;
-                }
-                self.expect_word("fi")?;
-            };
+            let result = self.return_tree(&mut guards, 0)?;
             self.expect_punct('}')?;
             functions.push(FunctionDecl{guards,drops,name,params:self.params.clone(),locals:self.locals.clone(),result});
         }
         Ok(functions)
     }
-    fn return_value(&mut self) -> Result<Expr,String> {
-        self.expect_word("return")?;
+    // Emit tests in preorder. A completed true arm begins the nearest
+    // pending false arm. The last leaf is the function's final result.
+    fn return_tree(&mut self, guards: &mut Vec<Guard<Expr>>, depth: usize) -> Result<Expr,String> {
+        if depth >= MAX_DEPTH { return Err("E_MINI_PARSE: guard depth exceeded".into()); }
+        let mut chained = false;
+        while chained || matches!(self.peek(), Some(Token::Word(w)) if w == "if") {
+            self.at += 1;
+            // An outer pair surrounds the comparison only when its matching
+            // closing parenthesis immediately precedes 'then'.
+            let mut nesting = 0;
+            let mut wrapped = false;
+            if self.peek() == Some(&Token::Punct('(')) {
+                for i in self.at..self.tokens.len() {
+                    match self.tokens[i] {
+                        Token::Punct('(') => nesting += 1,
+                        Token::Punct(')') => {
+                            nesting -= 1;
+                            if nesting == 0 {
+                                wrapped = matches!(self.tokens.get(i+1),Some(Token::Word(w)) if w=="then");
+                                break;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            if wrapped { self.at += 1; }
+            let left = self.parse_expr(0)?;
+            let cmp = match self.take()? {
+                Token::EqEq => Compare::Eq,
+                Token::Word(w) if w=="eq" => Compare::Eq,
+                Token::Punct('<') => Compare::Lt,
+                Token::Punct('>') => Compare::Gt,
+                _ => return Err("E_MINI_PARSE: expected comparison".into()),
+            };
+            let right = self.parse_expr(0)?;
+            if wrapped { self.expect_punct(')')?; }
+            self.expect_word("then")?;
+            guards.push(Guard::Test(cmp,left,right));
+            let yes = self.return_tree(guards,depth+1)?;
+            guards.push(Guard::Return(yes));
+            chained = matches!(self.peek(),Some(Token::Word(w)) if w=="elif" || w=="elseif");
+            if chained { continue; }
+            if matches!(self.peek(),Some(Token::Word(w)) if w=="else") {
+                self.at += 1;
+                let no = self.return_tree(guards,depth+1)?;
+                self.expect_word("fi")?;
+                return Ok(no);
+            }
+            self.expect_word("fi")?;
+        }
+        if self.peek()==Some(&Token::Punct('^')) { self.at+=1; }
+        else { self.expect_word("return")?; }
         let value = self.parse_expr(0)?;
         self.expect_punct(';')?;
         Ok(value)

@@ -76,21 +76,26 @@ fn emit(program:&mir::Program, target:Option<&str>)->Result<Vec<u8>,String>{
   let mut values=Vec::with_capacity(f.max_stack);
   let mut locals:Vec<Option<cranelift_codegen::ir::Value>>=vec![None;f.local_count];
   let call_result_slot=b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot,8,3));
-  let mut fallback=None;
+  let mut fallback=Vec::new();
   for ins in &f.instructions{
    use mir::Instruction as I;
    match ins{
-    I::IfEq=>{
+    I::If(op)=>{
+     let cc=match op {
+      expr::Compare::Eq=>IntCC::Equal,
+      expr::Compare::Lt=>IntCC::SignedLessThan,
+      expr::Compare::Gt=>IntCC::SignedGreaterThan,
+     };
      let yes=b.create_block();let no=b.create_block();
-     let cond=b.ins().icmp(IntCC::Equal,values[0],values[1]);
+     let cond=b.ins().icmp(cc,values[0],values[1]);
      b.ins().brif(cond,yes,&[],no,&[]);
-     values.clear();fallback=Some(no);b.switch_to_block(yes);
+     values.clear();fallback.push(no);b.switch_to_block(yes);
     }
     I::ReturnArm=>{
      b.ins().store(MemFlagsData::new(),values[0],out_ptr,0);
      let ok=b.ins().iconst(types::I32,STATUS_OK as i64);
      b.ins().return_(&[ok]);values.clear();
-     b.switch_to_block(fallback.take().ok_or("E_MINI_INTERNAL: missing fallback")?);
+     b.switch_to_block(fallback.pop().ok_or("E_MINI_INTERNAL: missing fallback")?);
     }
     I::ConstI64(n)=>values.push(b.ins().iconst(types::I64,*n)),
     I::LoadParameter(i)=>values.push(*args.get(*i).ok_or("E_MINI_INTERNAL: parameter index")?),
