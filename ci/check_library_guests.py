@@ -1,4 +1,5 @@
 """Verify the compiler's actual library closure and execute pinned guest fixtures."""
+import csv
 import hashlib
 import json
 from pathlib import Path
@@ -38,10 +39,14 @@ def layers(common, pin):
     rows = json.loads(common("contracts/library-layers-v1.json"))["sources"]
     units = {r["path"]: r for r in rows}
     require(len(units) == len(rows), "duplicate layer entry")
+    modules = list(csv.DictReader(common("contracts/stdlib-profiles-v1/modules.tsv")
+                                  .decode().splitlines(), delimiter="\t"))
+    profile = {m["path"]: m["layer"] for m in modules}
+    require(len(modules) == len(profile) and profile.keys() == units.keys(), "catalog mismatch")
     rank = {"core": 0, "alloc": 1, "std": 2}
     for path, row in units.items():
         layer = row["layer"]
-        require(path.startswith(f"stdlib/{layer}/") and layer in rank, path)
+        require(profile[path] == layer and layer in rank, path)
         if layer == "core":
             require(row["capabilities"] == ["pure"], path)
         if layer == "alloc":
