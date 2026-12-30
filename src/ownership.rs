@@ -1,6 +1,8 @@
 //! Bounded ownership/loan ledger used by the Mini HIR/MIR verifier.
-//! Current i64 expressions are Copy; this module defines the admission rules
-//! for future non-Copy values and is tested independently of parser syntax.
+//! Scalar cleanup is checked during HIR lowering. Loan inference currently
+//! operates on straight-line events, without source reference types.
+mod finish;
+pub use finish::finish_scope;
 pub const MAX_OWNERS: usize = 64;
 pub const MAX_LOANS: usize = 128;
 pub const MAX_OPERATIONS: usize = 1024;

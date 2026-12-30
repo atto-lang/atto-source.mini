@@ -9,6 +9,7 @@ import tempfile
 from elftools.elf.elffile import ELFFile
 import unicorn as uc
 from unicorn import arm_const as arm, riscv_const as rv
+from frame_bound import frame_sizes, graph_bound
 from test_bare_arm64 import fixtures, SENTINEL
 
 TARGETS = {
@@ -46,27 +47,16 @@ def execute(target, code, entry, args, status, value):
         raise ValueError((target, args, "argument or result mismatch"))
 
 
-def budgets(code_bytes, reports, flash, stack):
-    # The verified program is acyclic. Summing all static frames overestimates
-    # any one call chain. The fixture has no external calls or writable sections.
+def budgets(code_bytes, bound, flash, stack):
     if not 0 < code_bytes <= flash <= 4096:
         raise ValueError("flash budget")
-    total = 0
-    if not reports:
-        raise ValueError("missing stack report")
-    for row in reports:
-        _, size, kind = row.split("\t")
-        if kind != "static" or not size.isdecimal():
-            raise ValueError("unbounded frame")
-        total += int(size)
-    if not total <= stack <= 4096:
+    if not 0 <= bound <= stack <= 4096:
         raise ValueError("stack budget")
-    return total
 
 
 def run(root, target, cases, flash, stack):
     cc, flags, machine = TARGETS[target][:3]
-    subprocess.run([cc, *flags, "-std=c11", "-ffreestanding", "-Os", "-fstack-usage",
+    subprocess.run([cc, *flags, "-std=c11", "-ffreestanding", "-Os", "-fstack-usage", "-fcallgraph-info=su",
                     "-fno-ipa-cp", "-nostdlib", "-c", "guest.c", "-o", "guest.o"],
                    cwd=root, check=True)
     subprocess.run([cc, *flags, "-nostdlib", "-static", "-Wl,-Ttext=0x10000,-e,atto_mini_eval",
@@ -92,9 +82,8 @@ def run(root, target, cases, flash, stack):
                 funcs.add(sym.name)
         code = sections[0].data()
     rows = (root / "guest.su").read_text().splitlines()
-    if "atto_mini_eval" not in funcs or funcs != {s.split("\t")[0].split(":")[-1] for s in rows}:
-        raise ValueError("incomplete stack evidence")
-    bound = budgets(len(code), rows, flash, stack)
+    bound = graph_bound((root / "guest.ci").read_text(), rows, funcs)
+    budgets(len(code), bound, flash, stack)
     for case in cases:
         execute(target, code, entry, *case)
     print(target, len(cases), "passed, text", len(code), "stack bound", bound)
@@ -107,7 +96,7 @@ def main():
     args = parser.parse_args()
     for reports in ([], ["frame\t8\tdynamic"], ["frame\t-1\tstatic"]):
         try:
-            budgets(4, reports, 4096, 512)
+            frame_sizes(reports)
         except ValueError:
             continue
         raise ValueError("accepted unknown or invalid stack bound")

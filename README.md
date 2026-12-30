@@ -51,6 +51,16 @@ moves from parameters, uses after transfer, double moves and attempts to
 drop the old name. The general resource and borrowing rules remain outside
 the scalar implementation.
 
+### Straight-line ownership checks
+
+HIR uses `ownership::finish_scope` to plan logical cleanup in reverse
+acquisition order. Moves transfer the cleanup obligation. An explicit
+drop discharges it. The same planner accepts shared and exclusive loan
+events with unique IDs and inserts an end after each loan's last use.
+It rejects conflicting access before that point. This applies only to
+non-escaping straight-line events. Mini source reference types, control
+flow joins and executable resource destructors remain unimplemented.
+
 ### Freestanding 16-bit pointer export
 
 Build with `cargo build --locked --features freestanding-c16` and run
@@ -84,8 +94,11 @@ leave it unchanged. This pointer ABI differs from the 64-bit register ABI.
 On Linux with ARM bare-metal GCC, RISC-V bare-metal GCC, Unicorn 2.1.4 and
 pyelftools 0.33, run `python3 ci/test_c32.py --flash 4096 --stack 512`.
 These byte limits apply to each test image. The harness admits only RX text,
-checks static GCC frame reports and sums all frames conservatively for the
-acyclic program. It excludes caller buffers, interrupts, startup and board
+checks static GCC frame reports against linked symbols and uses the
+longest path in GCC's emitted call graph. Each function contributes its
+own frame plus its largest callee depth. Sibling calls do not accumulate.
+Unknown frames, cycles and incomplete evidence fail the check. The bound
+assumes GCC reports every direct call and static frame accurately. It excludes caller buffers, interrupts, startup and board
 reserved memory. It executes Cortex-M4, RV32IM and RV32I machine code from
 a direct entry in emulation. It does not produce board firmware.
 

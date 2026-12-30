@@ -109,7 +109,7 @@ fn lower_expr(ast:&AstExpr,params:&[String],visible_locals:usize,decls:&[expr::L
 // Verify every function before reachability pruning or constant folding.
 // Scalar copies are independent. A logical drop has no runtime destructor.
 fn verify_lifetimes(locals: &[Local], result: &Expr, drops: &[(usize, usize)]) -> Result<(), String> {
-    use crate::ownership::{verify, Operation};
+    use crate::ownership::{finish_scope, Operation};
     fn reads(expr: &Expr, events: &mut Vec<Operation>) {
         match &expr.kind {
             ExprKind::Local(i) => events.push(Operation::Read { owner: *i }),
@@ -120,7 +120,6 @@ fn verify_lifetimes(locals: &[Local], result: &Expr, drops: &[(usize, usize)]) -
         }
     }
     let mut events = Vec::new();
-    let mut ended = vec![false; locals.len()];
     let mut pending = drops.iter().copied().peekable();
     for (owner, local) in locals.iter().enumerate() {
         if local.transfer {
@@ -129,7 +128,6 @@ fn verify_lifetimes(locals: &[Local], result: &Expr, drops: &[(usize, usize)]) -
             };
             if from >= owner { return Err("E_MINI_OWNERSHIP: premature transfer".into()); }
             events.push(Operation::Move { from, to: owner });
-            ended[from] = true;
         } else {
             reads(&local.initializer, &mut events);
             events.push(Operation::Create { owner });
@@ -138,16 +136,12 @@ fn verify_lifetimes(locals: &[Local], result: &Expr, drops: &[(usize, usize)]) -
             if boundary != owner + 1 { break; }
             if slot >= boundary { return Err("E_MINI_OWNERSHIP: premature drop".into()); }
             events.push(Operation::Drop { owner: slot });
-            ended[slot] = true;
             pending.next();
         }
     }
     if pending.next().is_some() { return Err("E_MINI_OWNERSHIP: invalid drop order".into()); }
     reads(result, &mut events);
-    for owner in (0..locals.len()).rev() {
-        if !ended[owner] { events.push(Operation::Drop { owner }); }
-    }
-    verify(&events).map(|_| ())
+    finish_scope(&events).map(|_| ())
 }
 
 #[cfg(test)]
