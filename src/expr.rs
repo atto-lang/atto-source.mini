@@ -48,6 +48,12 @@ impl Parser {
                 b if b.is_ascii_alphabetic()||b==b'_' => {
                     i+=1; while i<bytes.len()&&(bytes[i].is_ascii_alphanumeric()||bytes[i]==b'_'){i+=1;}
                     let word=&source[start..i];
+                    if word=="if" && matches!(tokens.last(),Some(Token::Word(w)) if w=="else")
+                        && source[..start].rsplit_once("else").is_some_and(|(_,gap)|!gap.contains('\n')) {
+                        tokens.pop();
+                        tokens.push(Token::Word("elif".into()));
+                        continue;
+                    }
                     if matches!(word,"drop"|"take"|"move"|"copy"|"borrow") && bytes.get(i)==Some(&b'!') {
                         i+=1;
                         if !bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
@@ -164,7 +170,8 @@ impl Parser {
     // pending false arm. The last leaf is the function's final result.
     fn return_tree(&mut self, guards: &mut Vec<Guard<Expr>>, depth: usize) -> Result<Expr,String> {
         if depth >= MAX_DEPTH { return Err("E_MINI_PARSE: guard depth exceeded".into()); }
-        while matches!(self.peek(), Some(Token::Word(w)) if w == "if") {
+        let mut chained = false;
+        while chained || matches!(self.peek(), Some(Token::Word(w)) if w == "if") {
             self.at += 1;
             // An outer pair surrounds the comparison only when its matching
             // closing parenthesis immediately precedes 'then'.
@@ -200,6 +207,8 @@ impl Parser {
             guards.push(Guard::Test(cmp,left,right));
             let yes = self.return_tree(guards,depth+1)?;
             guards.push(Guard::Return(yes));
+            chained = matches!(self.peek(),Some(Token::Word(w)) if w=="elif" || w=="elseif");
+            if chained { continue; }
             if matches!(self.peek(),Some(Token::Word(w)) if w=="else") {
                 self.at += 1;
                 let no = self.return_tree(guards,depth+1)?;

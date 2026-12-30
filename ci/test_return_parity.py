@@ -10,10 +10,12 @@ CASES = [
     ("pub fnc main(): int { if (7 > 4) then ^ 42; else ^ 0; fi }\n", 42),
     ("pub fnc main(): int { ^(40 + 2); }\n", 42),
 ]
+for marker in ("elif", "elseif", "else if"):
+    CASES.append((f"pub fnc main(): int {{ if 1 > 2 then ^ 11; {marker} 1 < 2 then ^ 12; else ^ 13; fi }}\n", 12))
 for a, b, expected in [(-5, -2, 11), (-5, -5, 12), (9, 1, 13), (0, 0, 14)]:
     CASES.append(("fnc choose(int a, int b): int { "
                   "if a < 0 then if a < b then ^ 11; else ^ 12; fi "
-                  "else if a > b then ^ 13; else ^ 14; fi fi } "
+                  "else\nif a > b then ^ 13; else ^ 14; fi fi } "
                   f"pub fnc main(): int {{ ^ choose({a}, {b}); }}\n", expected))
 
 WASM = """

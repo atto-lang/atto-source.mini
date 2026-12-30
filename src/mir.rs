@@ -235,8 +235,8 @@ pub fn verify_stack(code:&[Instruction],params:usize,locals:usize,arities:&[usiz
  fn reject_invalid_guard_paths_before_pruning() {
     for body in [
         "if 1 < 2 then if 3 > 4 then ^ 3; fi else ^ 4; fi",
-        "if 1 < 2 then ^ 1; else if 3 > 4 then ^ 2; else ^ missing(); fi fi",
-        "int x=1; drop! x; if 0 < 1 then ^ 2; else if 0 > 1 then ^ x; fi ^ 3; fi",
+        "if 1 < 2 then ^ 1; else\nif 3 > 4 then ^ 2; else ^ missing(); fi fi",
+        "int x=1; drop! x; if 0 < 1 then ^ 2; else\nif 0 > 1 then ^ x; fi ^ 3; fi",
         "if 1 < 2 < 3 then ^ 1; fi ^ 0;",
         "if 1 = 1 then return 2; fi return 3;",
         "if 1 = = 1 then return 2; fi return 3;",

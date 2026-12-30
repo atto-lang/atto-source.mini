@@ -98,6 +98,8 @@ fnc main(int a, int b):int {
 Each condition evaluates left to right. Only the selected return runs.
 All arms undergo ownership, call and constant arithmetic checks before
 pruning. Conditions compare signed 64-bit values with `eq`, `==`, `<` or `>`.
+Use `elif` for a chained comparison. Same-line `else if` and `elseif` are aliases.
+An `if` on the line after `else` starts a nested statement with its own `fi`.
 Each nested arm must return. Branch-local declarations and loops remain
 outside this source subset.
 
