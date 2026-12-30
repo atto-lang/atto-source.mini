@@ -134,6 +134,11 @@ def run(root, target, source, cases):
 
 def fixtures():
     yield SOURCE, CASES + list(differential_cases())
+    yield b"""import ns identity as lib from 'core.identity';
+        pub fnc main(int a,int b,int c,int d):int {
+            if a < b then const int x=lib.identity(c); ^ x; fi
+            ^ lib.identity(d);
+        }""", [((MIN,MAX,MIN,0),0,MIN), ((0,0,1,MAX),0,MAX)]
     yield b"""fnc main(int a,int b,int c,int d):int {
         int x=a;
         BorrowMut<int> v=borrow! mut x;
