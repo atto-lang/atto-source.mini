@@ -1,13 +1,13 @@
 //! Bounded ownership/loan ledger used by the Mini HIR/MIR verifier.
-//! Scalar cleanup is checked during HIR lowering. Loan inference currently
-//! operates on straight-line events, with non-escaping scalar views.
+//! Scalar source is straight-line. The graph checker also handles branches and loops.
+pub mod flow;
 mod finish;
 pub use finish::finish_scope;
 pub const MAX_OWNERS: usize = 64;
 pub const MAX_LOANS: usize = 128;
 pub const MAX_OPERATIONS: usize = 1024;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum AccessKind { Shared, Mutable }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,10 +23,10 @@ pub enum Operation {
     Drop { owner: usize },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum OwnerState { Available, Moved, Dropped }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Loan { owner: usize, kind: AccessKind }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,12 +62,35 @@ pub fn verify(operations: &[Operation]) -> Result<Report, String> {
     if operations.len() > MAX_OPERATIONS {
         return Err("E_MINI_OWNERSHIP: operation budget exceeded".into());
     }
-    let mut owners: Vec<Option<OwnerState>> = vec![None; MAX_OWNERS];
-    let mut loans: Vec<Option<Loan>> = vec![None; MAX_LOANS];
-    let mut max_active = 0usize;
+    let mut state = Ledger::default();
+    let mut max_active = 0;
+    for &operation in operations {
+        state.apply(operation)?;
+        max_active = max_active.max(state.loans.iter().flatten().count());
+    }
+    Ok(Report {
+        operations_checked: operations.len(),
+        owners_checked: state.owners.iter().flatten().count(),
+        max_active_loans: max_active,
+    })
+}
 
-    for operation in operations {
-        match *operation {
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Ledger {
+    owners: Vec<Option<OwnerState>>,
+    loans: Vec<Option<Loan>>,
+}
+
+impl Default for Ledger {
+    fn default() -> Self {
+        Self { owners: vec![None; MAX_OWNERS], loans: vec![None; MAX_LOANS] }
+    }
+}
+
+impl Ledger {
+    fn apply(&mut self, operation: Operation) -> Result<(), String> {
+        let Self { owners, loans } = self;
+        match operation {
             Operation::Create { owner } => {
                 let slot = owners.get_mut(owner)
                     .ok_or("E_MINI_OWNERSHIP: owner budget exceeded")?;
@@ -77,18 +100,18 @@ pub fn verify(operations: &[Operation]) -> Result<Report, String> {
                 *slot = Some(OwnerState::Available);
             }
             Operation::Read { owner } => {
-                if owner_state(&owners, owner)? != OwnerState::Available {
+                if owner_state(owners, owner)? != OwnerState::Available {
                     return Err(format!("E_MINI_OWNERSHIP: read after move/drop of owner {owner}"));
                 }
-                if active_loans(&loans, owner).1 {
+                if active_loans(loans, owner).1 {
                     return Err(format!("E_MINI_OWNERSHIP: direct read conflicts with mutable loan of owner {owner}"));
                 }
             }
             Operation::Write { owner } => {
-                if owner_state(&owners, owner)? != OwnerState::Available {
+                if owner_state(owners, owner)? != OwnerState::Available {
                     return Err(format!("E_MINI_OWNERSHIP: write after move/drop of owner {owner}"));
                 }
-                let (shared, mutable) = active_loans(&loans, owner);
+                let (shared, mutable) = active_loans(loans, owner);
                 if shared != 0 || mutable {
                     return Err(format!("E_MINI_OWNERSHIP: direct write conflicts with active loan of owner {owner}"));
                 }
@@ -97,13 +120,13 @@ pub fn verify(operations: &[Operation]) -> Result<Report, String> {
                 if from == to {
                     return Err("E_MINI_OWNERSHIP: self move is not permitted".into());
                 }
-                if owner_state(&owners, from)? != OwnerState::Available {
+                if owner_state(owners, from)? != OwnerState::Available {
                     return Err(format!("E_MINI_OWNERSHIP: move from unavailable owner {from}"));
                 }
                 if owners.get(to).ok_or("E_MINI_OWNERSHIP: destination owner budget exceeded")?.is_some() {
                     return Err(format!("E_MINI_OWNERSHIP: move destination {to} already exists"));
                 }
-                let (shared, mutable) = active_loans(&loans, from);
+                let (shared, mutable) = active_loans(loans, from);
                 if shared != 0 || mutable {
                     return Err(format!("E_MINI_OWNERSHIP: cannot move owner {from} while borrowed"));
                 }
@@ -111,11 +134,11 @@ pub fn verify(operations: &[Operation]) -> Result<Report, String> {
                 owners[to] = Some(OwnerState::Available);
             }
             Operation::Borrow { owner, loan, kind } => {
-                if owner_state(&owners, owner)? != OwnerState::Available {
+                if owner_state(owners, owner)? != OwnerState::Available {
                     return Err(format!("E_MINI_OWNERSHIP: borrow of unavailable owner {owner}"));
                 }
                 let slot_index = loan;
-                let (shared, mutable) = active_loans(&loans, owner);
+                let (shared, mutable) = active_loans(loans, owner);
                 let slot = loans.get(slot_index)
                     .ok_or("E_MINI_OWNERSHIP: loan budget exceeded")?;
                 if slot.is_some() {
@@ -133,7 +156,7 @@ pub fn verify(operations: &[Operation]) -> Result<Report, String> {
                 loans[slot_index] = Some(Loan { owner, kind });
             }
             Operation::ReadThrough { owner, loan } => {
-                if owner_state(&owners, owner)? != OwnerState::Available {
+                if owner_state(owners, owner)? != OwnerState::Available {
                     return Err(format!("E_MINI_OWNERSHIP: borrowed read after owner {owner} became unavailable"));
                 }
                 let active = loans.get(loan).copied().flatten()
@@ -143,7 +166,7 @@ pub fn verify(operations: &[Operation]) -> Result<Report, String> {
                 }
             }
             Operation::WriteThrough { owner, loan } => {
-                if owner_state(&owners, owner)? != OwnerState::Available {
+                if owner_state(owners, owner)? != OwnerState::Available {
                     return Err(format!("E_MINI_OWNERSHIP: borrowed write after owner {owner} became unavailable"));
                 }
                 let active = loans.get(loan).copied().flatten()
@@ -160,28 +183,18 @@ pub fn verify(operations: &[Operation]) -> Result<Report, String> {
                 }
             }
             Operation::Drop { owner } => {
-                if owner_state(&owners, owner)? != OwnerState::Available {
+                if owner_state(owners, owner)? != OwnerState::Available {
                     return Err(format!("E_MINI_OWNERSHIP: owner {owner} dropped after move/drop"));
                 }
-                let (shared, mutable) = active_loans(&loans, owner);
+                let (shared, mutable) = active_loans(loans, owner);
                 if shared != 0 || mutable {
                     return Err(format!("E_MINI_OWNERSHIP: cannot drop borrowed owner {owner}"));
                 }
                 owners[owner] = Some(OwnerState::Dropped);
             }
         }
-        let active = loans.iter().flatten().count();
-        max_active = max_active.max(active);
-        if active > MAX_LOANS {
-            return Err("E_MINI_OWNERSHIP: active loan budget exceeded".into());
-        }
+        Ok(())
     }
-
-    Ok(Report {
-        operations_checked: operations.len(),
-        owners_checked: owners.iter().filter(|owner| owner.is_some()).count(),
-        max_active_loans: max_active,
-    })
 }
 
 #[cfg(test)]

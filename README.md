@@ -83,6 +83,20 @@ their values, and an error stops execution even if a later write would
 overwrite the result. Control flow joins and resource destructors remain
 unimplemented.
 
+### Control-flow ownership verification
+
+The compiler cross-checks each scalar function's implicit cleanup order
+against the ownership graph verifier before pruning. Internal graphs can
+branch, loop and exit by return or error. A loan survives a loop edge when
+the next iteration needs it. Every reachable incoming state must permit
+an access. Cleanup follows reverse acquisition order on each path.
+
+The verifier accepts up to 128 blocks, 1,024 events and 1,024 distinct
+block-entry states, with a total processing budget of 65,536 block and
+event visits. Exceeding a bound rejects the graph. Owner slots are
+single-assignment and each loan has a unique definition site. This
+does not enable source-level branches, loops or runtime destructors.
+
 ### Freestanding 16-bit pointer export
 
 Build with `cargo build --locked --features freestanding-c16` and run
