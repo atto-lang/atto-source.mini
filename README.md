@@ -100,7 +100,11 @@ All arms undergo ownership, call and constant arithmetic checks before
 pruning. Conditions compare signed 64-bit values with `eq`, `==`, `<` or `>`.
 Use `elif` for a chained comparison. Same-line `else if` and `elseif` are aliases.
 An `if` on the line after `else` starts a nested statement with its own `fi`.
-Each nested arm must return. Branch-local declarations and loops remain
+Each nested arm must return. Arms can declare scalar locals, borrow,
+write through exclusive views, move and drop. Siblings can reuse names
+but cannot see each other's bindings. Visible names cannot be shadowed.
+Only selected initializers execute, including unused ones. All arms share
+the 64-slot compiler budget. Loops and general fallthrough joins remain
 outside this source subset.
 
 On Linux AMD64, run `python3 ci/test_return_parity.py --attoc /path/to/attoc`

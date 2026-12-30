@@ -135,6 +135,28 @@ def run(root, target, source, cases):
 def fixtures():
     yield SOURCE, CASES + list(differential_cases())
     yield b"""fnc main(int a,int b,int c,int d):int {
+        int x=a;
+        BorrowMut<int> v=borrow! mut x;
+        if b < 0 then
+            v.write(c/d);
+            int y=copy! v;
+            if y > 0 then int z=move! x; ^ z; fi
+            drop! x; ^ y;
+        else
+            int y=take! x; ^ y+b;
+        fi
+    }""", [
+        ((17,-1,84,2),0,42), ((17,-1,-84,2),0,-42),
+        ((42,0,84,0),0,42), ((41,1,MIN,-1),0,42),
+        ((1,-1,1,0),2,SENTINEL), ((1,-1,MIN,-1),1,SENTINEL),
+        ((MAX,1,42,0),1,SENTINEL),
+    ]
+    yield b"""fnc main(int a,int b,int c,int d):int {
+        if a eq 0 then int y=b/c; ^ d; fi
+        int y=b+d; ^ y;
+    }""", [((0,1,0,0),2,SENTINEL), ((1,40,0,2),0,42),
+            ((0,MAX,1,1),0,1)]
+    yield b"""fnc main(int a,int b,int c,int d):int {
         if (a < b) then
             if c > d then ^ 11; else ^ 12; fi
         else

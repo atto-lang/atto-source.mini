@@ -18,6 +18,13 @@ for a, b, expected in [(-5, -2, 11), (-5, -5, 12), (9, 1, 13), (0, 0, 14)]:
                   "else\nif a > b then ^ 13; else ^ 14; fi fi } "
                   f"pub fnc main(): int {{ ^ choose({a}, {b}); }}\n", expected))
 
+for n, expected in [(-1, 40), (0, 41), (1, 42)]:
+    CASES.append(("fnc choose(int n): int { "
+                  "if n < 0 then const int value = 40; ^ value; "
+                  "elif n == 0 then const int value = 41; ^ value; "
+                  "else const int value = 42; ^ value; fi } "
+                  f"pub fnc main(): int {{ ^ choose({n}); }}\n", expected))
+
 WASM = """
 const bytes = require('node:fs').readFileSync(process.argv[1]);
 const mod = new WebAssembly.Module(bytes);

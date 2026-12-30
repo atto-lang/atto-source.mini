@@ -29,6 +29,8 @@ pub fn lower(ast:&expr::Program)->Result<Program,String>{
   let mut guards = Vec::new();
   for step in &function.guards {
    guards.push(match step {
+    Guard::Bind(i)=>Guard::Bind(*i),
+    Guard::Drop(i)=>Guard::Drop(*i),
     Guard::Test(op,a,b)=>Guard::Test(*op,lower_guard(a)?,lower_guard(b)?),
     Guard::Return(v)=>Guard::Return(lower_guard(v)?),
    });
@@ -41,6 +43,7 @@ pub fn lower(ast:&expr::Program)->Result<Program,String>{
   for local in &f.locals{collect_calls(&local.initializer,&mut edges[i]);}
   for step in &f.guards {
    match step {
+    Guard::Bind(_) | Guard::Drop(_)=>{},
     Guard::Test(_,a,b)=>{collect_calls(a,&mut edges[i]);collect_calls(b,&mut edges[i]);}
     Guard::Return(v)=>collect_calls(v,&mut edges[i]),
    }
@@ -123,6 +126,10 @@ fn lower_expr(ast:&AstExpr,params:&[String],visible_locals:usize,decls:&[expr::L
 
 // Verify every function before reachability pruning or constant folding.
 // Scalar copies are independent. A logical drop has no runtime destructor.
+pub fn prefix_len(guards: &[Guard<Expr>], count: usize) -> usize {
+    guards.iter().find_map(|g| match g { Guard::Bind(i)=>Some(*i), _=>None }).unwrap_or(count)
+}
+
 fn verify_lifetimes(locals: &[Local], guards: &[Guard<Expr>], result: &Expr, drops: &[(usize, usize)]) -> Result<(), String> {
     use crate::ownership::{finish_scope, Operation};
     fn reads(expr: &Expr, events: &mut Vec<Operation>) {
@@ -134,9 +141,12 @@ fn verify_lifetimes(locals: &[Local], guards: &[Guard<Expr>], result: &Expr, dro
             ExprKind::Literal(_) | ExprKind::Parameter(_) => {}
         }
     }
+    // Prepare each initializer separately, then place it on its execution path.
+    let mut initializers = Vec::new();
     let mut events = Vec::new();
     let mut pending = drops.iter().copied().peekable();
     for (owner, local) in locals.iter().enumerate() {
+        let first = events.len();
         if let Some(loan) = local.write_to {
             let Some(view) = locals.get(..owner).and_then(|prior| prior.get(loan)) else {
                 return Err("E_MINI_OWNERSHIP: unknown view".into());
@@ -180,9 +190,13 @@ fn verify_lifetimes(locals: &[Local], guards: &[Guard<Expr>], result: &Expr, dro
             events.push(Operation::Drop { owner: slot });
             pending.next();
         }
+        initializers.push(first..events.len());
     }
     if pending.next().is_some() { return Err("E_MINI_OWNERSHIP: invalid drop order".into()); }
     use crate::ownership::flow::{check, Block, Exit};
+    let prefix = prefix_len(guards,locals.len());
+    let all = events;
+    let mut events = all[..initializers.get(prefix).map_or(all.len(), |r| r.start)].to_vec();
     let mut ranges: Vec<(std::ops::Range<usize>,Exit)> = Vec::new();
     let mut start = 0;
     let mut pending: Vec<usize> = Vec::new();
@@ -190,6 +204,14 @@ fn verify_lifetimes(locals: &[Local], guards: &[Guard<Expr>], result: &Expr, dro
     for step in guards {
         let i = ranges.len();
         let exit = match step {
+            Guard::Bind(slot) => {
+                events.extend_from_slice(&all[initializers[*slot].clone()]);
+                continue;
+            }
+            Guard::Drop(owner) => {
+                events.push(Operation::Drop {owner:*owner});
+                continue;
+            }
             Guard::Test(_,left,right) => {
                 reads(left,&mut events);
                 reads(right,&mut events);
@@ -214,14 +236,29 @@ fn verify_lifetimes(locals: &[Local], guards: &[Guard<Expr>], result: &Expr, dro
         events: &events[range], exit
     }).collect();
     let paths = check(&blocks)?;
-    // Guards only read scalars, so all exits must agree on live owners.
-    let linear = finish_scope(&events)?;
-    let implicit = linear.iter().filter_map(|op| match op {
-        Operation::Drop { owner } => Some(*owner),
-        _ => None,
-    }).skip(drops.len());
-    if paths.len() != exits || paths.iter().any(|p| !implicit.clone().eq(p.owners.iter().copied())) {
-        return Err("E_MINI_OWNERSHIP: cleanup plans disagree".into());
+    // The return tree has no joins. Check each exit against an independent
+    // straight-line plan containing only events executed along that path.
+    if paths.len()!=exits {return Err("E_MINI_OWNERSHIP: missing exit".into());}
+    let mut work = vec![(0,Vec::new())];
+    while let Some((i,mut path))=work.pop() {
+        path.extend_from_slice(blocks[i].events);
+        match blocks[i].exit {
+            Exit::Branch(a,b) => {
+                work.push((a,path.clone()));
+                work.push((b,path));
+            }
+            Exit::Return => {
+                let explicit=path.iter().filter(|op| matches!(op,Operation::Drop{..})).count();
+                let linear=finish_scope(&path)?;
+                let mut implicit=linear.iter().filter_map(|op| match op {
+                    Operation::Drop{owner}=>Some(*owner), _=>None
+                }).skip(explicit);
+                if !paths.iter().any(|p| p.block==i && implicit.by_ref().eq(p.owners.iter().copied())) {
+                    return Err("E_MINI_OWNERSHIP: cleanup plans disagree".into());
+                }
+            }
+            _ => return Err("E_MINI_OWNERSHIP: invalid return tree".into()),
+        }
     }
     Ok(())
 }

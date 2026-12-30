@@ -11,6 +11,8 @@ enum Token { EqEq, BorrowBang, DropBang, Transfer, CopyBang, Word(String), Numbe
 pub enum Compare { Eq, Lt, Gt }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Guard<T> {
+    Bind(usize),
+    Drop(usize),
     Test(Compare, T, T),
     Return(T),
 }
@@ -166,12 +168,43 @@ impl Parser {
         }
         Ok(functions)
     }
+    fn scoped_arm(&mut self, guards: &mut Vec<Guard<Expr>>, depth: usize) -> Result<Expr,String> {
+        let base = self.locals.len();
+        let value = self.return_tree(guards, depth)?;
+        // Retain unique SSA slots, but retire the names before the sibling.
+        for (i, local) in self.locals.iter_mut().enumerate().skip(base) {
+            local.name = format!("$closed{i}");
+        }
+        Ok(value)
+    }
+
     // Emit tests in preorder. A completed true arm begins the nearest
     // pending false arm. The last leaf is the function's final result.
     fn return_tree(&mut self, guards: &mut Vec<Guard<Expr>>, depth: usize) -> Result<Expr,String> {
         if depth >= MAX_DEPTH { return Err("E_MINI_PARSE: guard depth exceeded".into()); }
         let mut chained = false;
-        while chained || matches!(self.peek(), Some(Token::Word(w)) if w == "if") {
+        loop {
+            if !chained { loop {
+                let slot = self.locals.len();
+                if self.starts_local_decl() {
+                    self.parse_local_decl()?;
+                } else if matches!(self.tokens.get(self.at+1), Some(Token::Punct('.'))) {
+                    self.parse_view_write()?;
+                } else if self.peek() == Some(&Token::DropBang) {
+                    self.at += 1;
+                    let Token::Word(name) = self.take()? else {
+                        return Err("E_MINI_PARSE: expected local name".into());
+                    };
+                    let Some(Expr::Local(owner)) = self.resolve_name(&name) else {
+                        return Err("E_MINI_OWNERSHIP: unknown local".into());
+                    };
+                    self.expect_punct(';')?;
+                    guards.push(Guard::Drop(owner));
+                    continue;
+                } else { break; }
+                guards.push(Guard::Bind(slot));
+            }}
+            if !chained && !matches!(self.peek(), Some(Token::Word(w)) if w=="if") { break; }
             self.at += 1;
             // An outer pair surrounds the comparison only when its matching
             // closing parenthesis immediately precedes 'then'.
@@ -205,13 +238,13 @@ impl Parser {
             if wrapped { self.expect_punct(')')?; }
             self.expect_word("then")?;
             guards.push(Guard::Test(cmp,left,right));
-            let yes = self.return_tree(guards,depth+1)?;
+            let yes = self.scoped_arm(guards,depth+1)?;
             guards.push(Guard::Return(yes));
             chained = matches!(self.peek(),Some(Token::Word(w)) if w=="elif" || w=="elseif");
             if chained { continue; }
             if matches!(self.peek(),Some(Token::Word(w)) if w=="else") {
                 self.at += 1;
-                let no = self.return_tree(guards,depth+1)?;
+                let no = self.scoped_arm(guards,depth+1)?;
                 self.expect_word("fi")?;
                 return Ok(no);
             }

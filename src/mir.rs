@@ -17,8 +17,11 @@ pub struct Program{pub functions:Vec<Function>,pub entry:usize,pub max_call_dept
 // view advance at a write. Earlier copies keep their original SSA slots.
 fn resolve_versions(code: &mut [Instruction], locals: &[hir::Local]) -> Result<(), String> {
     let mut latest: Vec<usize> = (0..locals.len()).collect();
+    let mut versions = Vec::new();
     for ins in code {
         match ins {
+            Instruction::If(_) => versions.push(latest.clone()),
+            Instruction::ReturnArm => latest = versions.pop().ok_or("E_MINI_MIR: missing branch")?,
             Instruction::LoadLocal(slot) => {
                 *slot = *latest.get(*slot).ok_or("E_MINI_MIR: invalid read")?;
             }
@@ -48,9 +51,14 @@ pub fn lower(hir:&hir::Program)->Result<Program,String>{
  for f in &hir.functions{
   if f.parameter_names.len()>4||f.locals.len()>64{return Err("E_MINI_MIR: function resource limit exceeded".into());}
   let mut code=Vec::new();
-  for (i,local) in f.locals.iter().enumerate(){emit_expr(&local.initializer,f.parameter_names.len(),i,&mut code)?;code.push(Instruction::StoreLocal(i));}
+  for (i,local) in f.locals.iter().take(hir::prefix_len(&f.guards,f.locals.len())).enumerate(){emit_expr(&local.initializer,f.parameter_names.len(),i,&mut code)?;code.push(Instruction::StoreLocal(i));}
   for step in &f.guards {
    match step {
+    Guard::Bind(slot)=>{
+     emit_expr(&f.locals[*slot].initializer,f.parameter_names.len(),*slot,&mut code)?;
+     code.push(Instruction::StoreLocal(*slot));
+    }
+    Guard::Drop(_)=>{}
     Guard::Test(op,left,right)=>{
      for e in [left,right] {emit_expr(e,f.parameter_names.len(),f.locals.len(),&mut code)?;}
      code.push(Instruction::If(*op));
@@ -63,6 +71,7 @@ pub fn lower(hir:&hir::Program)->Result<Program,String>{
   }
   emit_expr(&f.result,f.parameter_names.len(),f.locals.len(),&mut code)?;
   resolve_versions(&mut code, &f.locals)?;
+  verify_stack(&code,f.parameter_names.len(),f.locals.len(),&arities)?;
   let code=fold_constants(&code,f.locals.len())?;
   let call_count=code.iter().filter(|ins|matches!(ins,Instruction::Call{..})).count();
   if call_count>MAX_CALLS_PER_FUNCTION{return Err("E_MINI_MIR: call-site budget exceeded".into());}
@@ -183,17 +192,18 @@ pub fn fold_constants(code:&[Instruction],local_count:usize)->Result<Vec<Instruc
 
 pub fn verify_stack(code:&[Instruction],params:usize,locals:usize,arities:&[usize])->Result<usize,String>{
  if code.len()>1024{return Err("E_MINI_MIR: instruction budget exceeded".into());}
- let mut arm=0usize;
+ let mut arms=Vec::new();
+ let mut stored=vec![false;locals];
  let mut init=vec![false;locals];let(mut height,mut max)=(0usize,0usize);
  for ins in code{
   match ins{
-   Instruction::If(_) if arm<64 && height==2 && init.iter().all(|v| *v) => {arm+=1;height=0;}
-   Instruction::ReturnArm if arm>0 && height==1 => {arm-=1;height=0;}
+   Instruction::If(_) if arms.len()<64 && height==2 => {arms.push(init.clone());height=0;}
+   Instruction::ReturnArm if !arms.is_empty() && height==1 => {init=arms.pop().unwrap();height=0;}
    Instruction::If(_) | Instruction::ReturnArm => return Err("E_MINI_MIR: invalid guarded return".into()),
    Instruction::ConstI64(_)=>height+=1,
    Instruction::LoadParameter(i)=>{if *i>=params{return Err("E_MINI_MIR: parameter index out of range".into());}height+=1;}
    Instruction::LoadLocal(i)=>{if *i>=locals||!init[*i]{return Err("E_MINI_MIR: read before local initialization".into());}height+=1;}
-   Instruction::StoreLocal(i)=>{if *i>=locals||init[*i]||height<1{return Err("E_MINI_MIR: invalid local store".into());}height-=1;init[*i]=true;}
+   Instruction::StoreLocal(i)=>{if *i>=locals||stored[*i]||height!=1{return Err("E_MINI_MIR: invalid local store".into());}height-=1;stored[*i]=true;init[*i]=true;}
    Instruction::Call{function,argc}=>{
     let expected=*arities.get(*function).ok_or("E_MINI_MIR: call target out of range")?;
     if expected!=*argc{return Err("E_MINI_MIR: call arity mismatch".into());}
@@ -205,7 +215,7 @@ pub fn verify_stack(code:&[Instruction],params:usize,locals:usize,arities:&[usiz
   }
   max=max.max(height);if max>256{return Err("E_MINI_MIR: stack budget exceeded".into());}
  }
- if arm!=0||height!=1||init.iter().any(|x|!*x){return Err("E_MINI_MIR: invalid final stack or uninitialized local".into());}
+ if !arms.is_empty()||height!=1||stored.iter().any(|x|!*x){return Err("E_MINI_MIR: invalid final stack or uninitialized local".into());}
  Ok(max)
 }
 
@@ -221,6 +231,34 @@ pub fn verify_stack(code:&[Instruction],params:usize,locals:usize,arities:&[usiz
     }").unwrap();
     let m = lower(&hir::lower(&ast).unwrap()).unwrap();
     assert_eq!(m.functions[0].instructions.last(), Some(&Instruction::ConstI64(27)));
+ }
+ #[test]
+ fn branch_slots_do_not_escape_or_initialize_siblings() {
+    use Instruction::*;
+    let v=ConstI64(1);
+    let bad=[v,v,If(Compare::Eq),v,StoreLocal(0),LoadLocal(0),ReturnArm,LoadLocal(0)];
+    assert!(verify_stack(&bad,0,1,&[]).is_err());
+    for body in [
+        "if a < 1 then int y=a; ^ y; fi ^ y;",
+        "if a < 1 then int y=a; ^ y; else int z=y; ^ z; fi",
+        "if a < 1 then int y=a; int y=3; ^ y; fi ^ a;",
+        "int x=a; if a < 1 then int y=move! x; ^ x; fi ^ x;",
+        "int x=a; if a < 1 then ^ x; else drop! x; ^ x; fi",
+        "int x=a; if a < 1 then Borrow<int> r=borrow! x; drop! x; int y=copy! r; ^ y; fi ^ x;",
+    ] {
+        let src=format!("fnc dead(int a):int{{{body}}} pub fnc main():int{{^ 42;}}");
+        assert!(expr::parse_program(&src).and_then(|p|hir::lower(&p)).is_err(),"{body}");
+    }
+ }
+ #[test]
+ fn sibling_moves_have_independent_cleanup() {
+    let ast=expr::parse_program("fnc main(int a):int{
+        int x=a;
+        if a < 1 then int y=move! x; ^ y;
+        else int y=take! x; ^ y+1; fi
+    }").unwrap();
+    let p=lower(&hir::lower(&ast).unwrap()).unwrap();
+    assert_eq!(p.functions[0].local_count,3);
  }
  #[test]
  fn guard_calls_survive_pruning() {
