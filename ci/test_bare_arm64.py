@@ -134,6 +134,24 @@ def run(root, target, source, cases):
 
 def fixtures():
     yield SOURCE, CASES + list(differential_cases())
+    # The first write can fail even if the second overwrites its result.
+    yield b"""fnc main(int a,int b,int c,int d):int{
+        int x=a; BorrowMut<int> v=borrow! mut x;
+        int old=copy! v; v.write(b/c); int middle=copy! v;
+        v.write(middle+d); int moved=take! x; return moved-old;
+    }""", [
+        ((5, 88, 2, 3), 0, 42),
+        ((-7, -13, 3, -1), 0, 2),
+        ((0, MAX, 1, 0), 0, MAX),
+        ((0, MIN, -1, 1), 1, SENTINEL),
+        ((0, MAX, 1, 1), 1, SENTINEL),
+        ((1, MIN, 1, 0), 1, SENTINEL),
+        ((0, 1, 0, 1), 2, SENTINEL),
+    ]
+    yield b"""fnc main(int a,int b,int c,int d):int{
+        int x=a; BorrowMut<int> v=borrow! mut x;
+        v.write(b/c); v.write(d); return x;
+    }""", [((2, 3, 0, 42), 2, SENTINEL), ((2, 3, 1, 42), 0, 42)]
     # Probe values around a 32-bit limb boundary. Check copies after owner release.
     source = b"""fnc main(int a,int b,int c,int d):int{
         int x=a; int y=b;

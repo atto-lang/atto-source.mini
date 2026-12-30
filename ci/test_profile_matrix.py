@@ -42,6 +42,8 @@ def check(mode):
         cases.append(f"import fnc identity from core.{name}; " + MAIN)
         cases.append("fnc dead():int{return " + name + "_start();} " + MAIN)
     for body in (
+        "Borrow<int> r=borrow! x; r.write(2); return x;",
+        "BorrowMut<int> r=borrow! mut x; r.write(x+1); return x;",
         "Borrow<int> r=borrow! x; drop! x; int y=copy! r; return y;",
         "BorrowMut<int> r=borrow! mut x; int t=x; int y=copy! r; return y;",
         "Borrow<int> r=borrow! x; int t=take! x; int y=copy! r; return y;",

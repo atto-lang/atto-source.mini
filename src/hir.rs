@@ -6,7 +6,7 @@ use crate::expr::{self, Expr as AstExpr, Op as AstOp};
  Literal(i64),Parameter(usize),Local(usize),Call(usize,Vec<Expr>),Neg(Box<Expr>),Binary(BinaryOp,Box<Expr>,Box<Expr>)
 }
 #[derive(Debug,Clone,PartialEq,Eq)] pub struct Expr{pub ty:Type,pub kind:ExprKind}
-#[derive(Debug,Clone,PartialEq,Eq)] pub struct Local{pub loan:Option<crate::ownership::AccessKind>,pub transfer:bool,pub name:String,pub ty:Type,pub initializer:Expr,pub is_const:bool}
+#[derive(Debug,Clone,PartialEq,Eq)] pub struct Local{pub write_to:Option<usize>,pub loan:Option<crate::ownership::AccessKind>,pub transfer:bool,pub name:String,pub ty:Type,pub initializer:Expr,pub is_const:bool}
 #[derive(Debug,Clone,PartialEq,Eq)] pub struct Function{
  pub name:String,pub parameter_names:Vec<String>,pub locals:Vec<Local>,pub result:Expr
 }
@@ -20,7 +20,7 @@ pub fn lower(ast:&expr::Program)->Result<Program,String>{
   let mut nodes=0usize;let mut locals=Vec::with_capacity(function.locals.len());
   for (i,local) in function.locals.iter().enumerate(){
    let initializer=lower_expr(&local.initializer,&function.params,i,&function.locals,ast)?;
-   locals.push(Local{loan:local.loan,transfer:local.transfer,name:local.name.clone(),ty:Type::I64,initializer,is_const:local.is_const});
+   locals.push(Local{write_to:local.write_to,loan:local.loan,transfer:local.transfer,name:local.name.clone(),ty:Type::I64,initializer,is_const:local.is_const});
    nodes+=1;if nodes>512{return Err("E_MINI_HIR: node budget exceeded".into());}
   }
   let result=lower_expr(&function.result,&function.params,function.locals.len(),&function.locals,ast)?;
@@ -122,7 +122,17 @@ fn verify_lifetimes(locals: &[Local], result: &Expr, drops: &[(usize, usize)]) -
     let mut events = Vec::new();
     let mut pending = drops.iter().copied().peekable();
     for (owner, local) in locals.iter().enumerate() {
-        if let Some(kind) = local.loan {
+        if let Some(loan) = local.write_to {
+            let Some(view) = locals.get(..owner).and_then(|prior| prior.get(loan)) else {
+                return Err("E_MINI_OWNERSHIP: unknown view".into());
+            };
+            let (Some(crate::ownership::AccessKind::Mutable), ExprKind::Local(source)) =
+                (view.loan, &view.initializer.kind) else {
+                return Err("E_MINI_OWNERSHIP: write requires an exclusive view".into());
+            };
+            reads(&local.initializer, &mut events);
+            events.push(Operation::WriteThrough { owner: *source, loan });
+        } else if let Some(kind) = local.loan {
             let ExprKind::Local(source) = local.initializer.kind else {
                 return Err("E_MINI_OWNERSHIP: expected local owner".into());
             };
@@ -258,6 +268,21 @@ mod scalar_loans {
             "int x=p; Borrow<int> a=borrow! x; drop! a; return 0;",
         ] {
             assert!(check(body).unwrap_err().starts_with("E_MINI_OWNERSHIP:"), "{body}");
+        }
+    }
+
+    #[test]
+    fn write_needs_live_exclusive_access_including_rhs() {
+        for body in [
+            "int x=p; x.write(2);",
+            "int x=p; Borrow<int> v=borrow! x; v.write(2);",
+            "int x=p; BorrowMut<int> v=borrow! mut x; v.write(x+1);",
+            "int x=p; BorrowMut<int> v=borrow! mut x; drop! x; v.write(1);",
+            "int x=p; BorrowMut<int> v=borrow! mut x; int y=take! x; v.write(1);",
+            "int x=p; BorrowMut<int> v=borrow! mut x; v.write(1); int y=x; v.write(2);",
+        ] {
+            assert!(check(&format!("{body} return 0;")).unwrap_err()
+                .starts_with("E_MINI_OWNERSHIP:"), "{body}");
         }
     }
 
