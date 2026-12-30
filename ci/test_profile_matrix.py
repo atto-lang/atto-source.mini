@@ -23,7 +23,7 @@ def invoke(mode, source):
 def check(mode):
     # A disabled or broken emitter must never count as negative coverage.
     control = invoke(mode, "import fnc identity from core.identity; "
-                     "fnc actor_count():int{return identity(42);} "
+                     "fnc actor_count():int{int x=identity(42); Borrow<int> v=borrow! x; int y=copy! v; return y;} "
                      "pub fnc main():int{return actor_count();}")
     magic = {"emit-object": b"\x7fELF", "emit-c32": b"#define MINI_ABI_BYTES 4",
              "emit-c16": b"#define MINI_ABI_BYTES 2"}[mode[0]]
@@ -41,6 +41,15 @@ def check(mode):
     for name in SERVICES:
         cases.append(f"import fnc identity from core.{name}; " + MAIN)
         cases.append("fnc dead():int{return " + name + "_start();} " + MAIN)
+    for body in (
+        "Borrow<int> r=borrow! x; drop! x; int y=copy! r; return y;",
+        "BorrowMut<int> r=borrow! mut x; int t=x; int y=copy! r; return y;",
+        "Borrow<int> r=borrow! x; int t=take! x; int y=copy! r; return y;",
+    ):
+        source = "fnc dead():int{int x=1;" + body + "} " + MAIN
+        result = invoke(mode, source)
+        if result.returncode != 1 or result.stdout or not result.stderr.startswith(b"E_MINI_OWNERSHIP:"):
+            raise RuntimeError((mode, source, result.returncode, result.stderr))
     for source in cases:
         result = invoke(mode, source)
         if result.returncode != 1 or result.stdout or not result.stderr.startswith(

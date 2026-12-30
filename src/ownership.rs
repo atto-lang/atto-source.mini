@@ -1,6 +1,6 @@
 //! Bounded ownership/loan ledger used by the Mini HIR/MIR verifier.
 //! Scalar cleanup is checked during HIR lowering. Loan inference currently
-//! operates on straight-line events, without source reference types.
+//! operates on straight-line events, with non-escaping scalar views.
 mod finish;
 pub use finish::finish_scope;
 pub const MAX_OWNERS: usize = 64;

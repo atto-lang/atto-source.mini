@@ -58,8 +58,26 @@ acquisition order. Moves transfer the cleanup obligation. An explicit
 drop discharges it. The same planner accepts shared and exclusive loan
 events with unique IDs and inserts an end after each loan's last use.
 It rejects conflicting access before that point. This applies only to
-non-escaping straight-line events. Mini source reference types, control
-flow joins and executable resource destructors remain unimplemented.
+non-escaping straight-line events. Mini supports explicit scalar views of earlier locals.
+
+```atto
+fnc main(int n):int {
+    int x=n;
+    Borrow<int> a=borrow! x;
+    int first=copy! a;
+    BorrowMut<int> b=borrow! mut x;
+    int second=copy! b;
+    drop! x;
+    return first+second;
+}
+```
+
+Only a whole `copy!` initializer reads a view. Multiple shared loans may
+overlap. An exclusive loan requires a non-const owner and prevents even
+direct reads through the last use. Neither kind can escape, transfer,
+reborrow or own cleanup. The verified view lowers to an SSA value because
+this subset admits no writes. Writes through views, control flow joins
+and executable resource destructors remain unimplemented.
 
 ### Freestanding 16-bit pointer export
 

@@ -6,7 +6,7 @@ const MAX_LOCALS: usize = 64;
 const MAX_FUNCTIONS: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Token { DropBang, Transfer, CopyBang, Word(String), Number(String), Punct(char), Arrow }
+enum Token { BorrowBang, DropBang, Transfer, CopyBang, Word(String), Number(String), Punct(char), Arrow }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Op { Add, Sub, Mul, Div }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,7 +15,7 @@ pub enum Expr {
     Neg(Box<Expr>), Binary(Op, Box<Expr>, Box<Expr>),
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LocalDecl { pub transfer: bool, pub name: String, pub initializer: Expr, pub is_const: bool }
+pub struct LocalDecl { pub loan: Option<crate::ownership::AccessKind>, pub transfer: bool, pub name: String, pub initializer: Expr, pub is_const: bool }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionDecl {
     // (number of locals already initialized, local slot), in source order.
@@ -40,13 +40,13 @@ impl Parser {
                 b if b.is_ascii_alphabetic()||b==b'_' => {
                     i+=1; while i<bytes.len()&&(bytes[i].is_ascii_alphanumeric()||bytes[i]==b'_'){i+=1;}
                     let word=&source[start..i];
-                    if matches!(word,"drop"|"take"|"move"|"copy") && bytes.get(i)==Some(&b'!') {
+                    if matches!(word,"drop"|"take"|"move"|"copy"|"borrow") && bytes.get(i)==Some(&b'!') {
                         i+=1;
                         if !bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
                             return Err(format!("E_MINI_PARSE: expected whitespace after {word}!"));
                         }
                         tokens.push(match word {
-                            "drop"=>Token::DropBang, "copy"=>Token::CopyBang, _=>Token::Transfer,
+                            "borrow"=>Token::BorrowBang, "drop"=>Token::DropBang, "copy"=>Token::CopyBang, _=>Token::Transfer,
                         });
                     } else { tokens.push(Token::Word(source[start..i].to_owned())); }
                 }
@@ -55,7 +55,7 @@ impl Parser {
                     tokens.push(Token::Number(source[start..i].to_owned()));
                 }
                 b'-' if bytes.get(i+1)==Some(&b'>') => {i+=2;tokens.push(Token::Arrow);}
-                b'+'|b'-'|b'*'|b'/'|b'('|b')'|b'{'|b'}'|b';'|b':'|b','|b'='|b'.' => {
+                b'+'|b'-'|b'*'|b'/'|b'('|b')'|b'{'|b'}'|b';'|b':'|b','|b'='|b'.'|b'<'|b'>' => {
                     i+=1;tokens.push(Token::Punct(bytes[start] as char));
                 }
                 _=>return Err("E_MINI_PARSE: unsupported token".into()),
@@ -147,27 +147,49 @@ impl Parser {
         }
         Ok(functions)
     }
-    fn starts_local_decl(&self)->bool{matches!(self.peek(),Some(Token::Word(w)) if w=="int"||w=="const")}
+    fn starts_local_decl(&self)->bool{matches!(self.peek(),Some(Token::Word(w)) if matches!(w.as_str(),"int"|"const"|"Borrow"|"BorrowMut"))}
     fn parse_local_decl(&mut self)->Result<(),String>{
         let is_const=if matches!(self.peek(),Some(Token::Word(w)) if w=="const"){self.at+=1;true}else{false};
-        self.expect_word("int")?;
+        use crate::ownership::AccessKind;
+        let loan = match self.peek() {
+            Some(Token::Word(w)) if w == "Borrow" => Some(AccessKind::Shared),
+            Some(Token::Word(w)) if w == "BorrowMut" => Some(AccessKind::Mutable),
+            _ => None,
+        };
+        if loan.is_some() {
+            self.at += 1;
+            self.expect_punct('<')?;
+            self.expect_word("int")?;
+            self.expect_punct('>')?;
+        } else {
+            self.expect_word("int")?;
+        }
         let name=match self.take()?{Token::Word(n)=>n,_=>return Err("E_MINI_PARSE: expected local name".into())};
         if self.locals.len()>=MAX_LOCALS||self.params.contains(&name)||self.locals.iter().any(|l|l.name==name){return Err(format!("E_MINI_PARSE: duplicate or excessive local {name}"));}
         self.expect_punct('=')?;
         // This profile admits explicit transfers only as whole local initializers.
         let transfer=self.peek()==Some(&Token::Transfer);
-        let initializer=if transfer || self.peek()==Some(&Token::CopyBang) {
+        let initializer=if loan.is_some() || transfer || self.peek()==Some(&Token::CopyBang) {
+            if loan.is_some() && self.peek()!=Some(&Token::BorrowBang) {
+                return Err("E_MINI_PARSE: loan requires borrow!".into());
+            }
             self.at+=1;
+            if loan == Some(AccessKind::Mutable) {
+                self.expect_word("mut")?;
+            }
             let Token::Word(source)=self.take()? else {
                 return Err("E_MINI_PARSE: expected local name".into());
             };
             let Some(Expr::Local(slot))=self.resolve_name(&source) else {
                 return Err(format!("E_MINI_OWNERSHIP: expected an initialized local, got {source}"));
             };
+            if self.locals[slot].loan.is_some() && (transfer || loan.is_some()) {
+                return Err("E_MINI_OWNERSHIP: cannot transfer or reborrow a view".into());
+            }
             Expr::Local(slot)
         } else { self.parse_expr(0)? };
         self.expect_punct(';')?;
-        self.locals.push(LocalDecl{transfer,name,initializer,is_const});Ok(())
+        self.locals.push(LocalDecl{loan,transfer,name,initializer,is_const});Ok(())
     }
     fn resolve_name(&self,name:&str)->Option<Expr>{
         self.locals.iter().position(|l|l.name==name).map(Expr::Local)
@@ -196,6 +218,9 @@ impl Parser {
                     }
                     self.expect_punct(')')?;Ok(Expr::Call(name,args))
                 }else{
+                    if self.locals.iter().any(|l| l.name == name && l.loan.is_some()) {
+                        return Err("E_MINI_OWNERSHIP: use copy! to read a scalar view".into());
+                    }
                     self.resolve_name(&name).ok_or_else(||format!("E_MINI_PARSE: unknown identifier {name}"))
                 }
             }
