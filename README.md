@@ -72,6 +72,21 @@ acyclic program. It excludes caller buffers, interrupts, startup and board
 reserved memory. It executes Cortex-M4, RV32IM and RV32I machine code from
 a direct entry in emulation. It does not produce board firmware.
 
+### Cortex-M4 reset and interrupt probe
+
+After building with `freestanding-c32`, install QEMU system ARM and run
+`python3 ci/test_mps2.py` with the same Python dependencies as the C32 suite.
+This test boots a raw image on the MPS2 AN386 model. The startup code in
+`runtime/mps2` initializes data and BSS before entering `mini_board_main`.
+The probe supplies SVC and IRQ0 handlers, pends IRQ0 through the NVIC,
+calls the compiled guest and reports the result through UART0. Unhandled
+exceptions stop in the default handler.
+
+The linker limits the image to 16 KiB of flash and 8 KiB of SRAM,
+reserving 2 KiB for the stack. This reservation does not prove worst-case
+stack depth. The address map and 32 external interrupt slots are specific
+to this test profile. Physical boards require their own startup validation.
+
 ### Freestanding ARM64 scalar probe
 
 Build with `cargo build --locked --features freestanding-arm64` and pass

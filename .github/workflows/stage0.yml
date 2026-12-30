@@ -106,7 +106,7 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: "0"
         run: |
           set -euo pipefail
-          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi gcc-riscv64-unknown-elf
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi gcc-riscv64-unknown-elf qemu-system-arm
           cargo test --locked --features freestanding-c32
           cargo build --locked --features freestanding-c32
           "$RUNNER_TEMP/bare/bin/python" ci/test_c32.py
@@ -116,3 +116,4 @@ jobs:
             fi
             grep -F "ValueError: $limit budget" "$RUNNER_TEMP/budget"
           done
+          "$RUNNER_TEMP/bare/bin/python" ci/test_mps2.py
