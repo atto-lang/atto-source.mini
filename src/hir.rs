@@ -168,7 +168,18 @@ fn verify_lifetimes(locals: &[Local], result: &Expr, drops: &[(usize, usize)]) -
     }
     if pending.next().is_some() { return Err("E_MINI_OWNERSHIP: invalid drop order".into()); }
     reads(result, &mut events);
-    finish_scope(&events).map(|_| ())
+    // Cross-check cleanup while the source frontend emits a single block.
+    use crate::ownership::flow::{check, Block, Exit};
+    let linear = finish_scope(&events)?;
+    let paths = check(&[Block { events: &events, exit: Exit::Return }])?;
+    let implicit = linear.iter().filter_map(|op| match op {
+        Operation::Drop { owner } => Some(*owner),
+        _ => None,
+    }).skip(drops.len());
+    if paths.len() != 1 || !implicit.eq(paths[0].owners.iter().copied()) {
+        return Err("E_MINI_OWNERSHIP: cleanup plans disagree".into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
