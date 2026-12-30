@@ -21,7 +21,7 @@ Verify the linked executable independently of the compiler. Check guest and whol
 - No actor syntax admission, scheduler, mailbox, supervision, actor heaps, placement, actor transport or actor hot loading. Reject actor-dependent code before executable IR; do not emulate actors with threads.
 - Preserve canonical non-actor Atto semantics, including checked arithmetic, ownership-bang operations, types, errors, effects and capabilities. Unsupported features fail closed.
 - No mandatory event loop or worker threads; optional non-actor concurrency is a later separately verified capability, not part of the initial core.
-- Keep runtime and compiler dependencies separate. Use Cranelift object emission and a native linker at build time; no Cranelift/JIT libraries in guest executables. No LLVM dependency.
+- Keep runtime and compiler dependencies separate. Use Cranelift for native object emission. The opt-in C32 path exports verified scalar MIR to a freestanding C cross-compiler. Both link at build time, with no Cranelift/JIT libraries in guest executables. No LLVM dependency.
 - Reuse compatible frontend/lowering components with atto-source.cranelift and atto-source.rs rather than silently developing an incompatible dialect.
 
 ## Evidence and current status
@@ -50,6 +50,27 @@ This subset requires a named local and a whole initializer. It rejects
 moves from parameters, uses after transfer, double moves and attempts to
 drop the old name. The general resource and borrowing rules remain outside
 the scalar implementation.
+
+### Freestanding 32-bit export
+
+Build with `cargo build --locked --features freestanding-c32` and run
+`target/debug/atto-mini emit-c32 < program.atto > guest.c`. This explicit
+export uses the same ownership, MIR verification and reachability checks as
+object emission. The default build omits it. No cross-compiler runs inside Mini.
+
+The C32 ABI is `int atto_mini_eval(const word *args, word *out)`. Supply
+one aligned unsigned 64-bit word per parameter in declaration order and
+separate writable result storage. Words encode two’s-complement signed
+integers. Status 0 writes the result. Overflow (1) and division by zero (2)
+leave it unchanged. This pointer ABI differs from the 64-bit register ABI.
+
+On Linux with ARM bare-metal GCC, RISC-V bare-metal GCC, Unicorn 2.1.4 and
+pyelftools 0.33, run `python3 ci/test_c32.py --flash 4096 --stack 512`.
+These byte limits apply to each test image. The harness admits only RX text,
+checks static GCC frame reports and sums all frames conservatively for the
+acyclic program. It excludes caller buffers, interrupts, startup and board
+reserved memory. It executes Cortex-M4, RV32IM and RV32I machine code from
+a direct entry in emulation. It does not produce board firmware.
 
 ### Freestanding ARM64 scalar probe
 

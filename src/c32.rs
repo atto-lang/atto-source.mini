@@ -1,0 +1,66 @@
+//! Freestanding C for 32-bit data pointers. Only verified scalar MIR enters here.
+use crate::mir::{Instruction as I, Program};
+use std::fmt::Write;
+
+fn name(i: usize, entry: usize) -> String {
+    if i == entry {
+        "atto_mini_eval".into()
+    } else {
+        format!("atto_mini_fn_{i}_scalar")
+    }
+}
+
+pub fn emit(p: &Program) -> String {
+    let mut code = include_str!("c32.h").to_owned();
+    for prototypes in [true, false] {
+        for (i, f) in p.functions.iter().enumerate() {
+            let symbol = name(i, p.entry);
+            if i != p.entry {
+                code.push_str("static ");
+            }
+            write!(code, "int {symbol}(const word *args, word *out)").unwrap();
+            if prototypes {
+                code.push_str(";\n");
+                continue;
+            }
+            writeln!(code, " {{\n word s[{}];", f.max_stack).unwrap();
+            let mut top = 0;
+            for &ins in &f.instructions {
+                match ins {
+                    I::StoreLocal(slot) => {
+                        top -= 1;
+                        writeln!(code, " word l{slot}=s[{top}]; (void)l{slot};").unwrap();
+                        continue;
+                    }
+                    I::ConstI64(n) => writeln!(code, " s[{top}]=0x{:016x}ULL;", n as u64),
+                    I::LoadParameter(n) => writeln!(code, " s[{top}]=args[{n}];"),
+                    I::LoadLocal(n) => writeln!(code, " s[{top}]=l{n};"),
+                    I::Call {function,argc} => {
+                        top -= argc;
+                        let callee = name(function, p.entry);
+                        writeln!(code, " {{ word v; int e={callee}(s+{top},&v); if(e) return e; s[{top}]=v; }}")
+                    }
+                    I::NegChecked => {
+                        top -= 1;
+                        writeln!(code," if(s[{top}]==SIGN) return 1;\n s[{top}]=-s[{top}];")
+                    }
+                    op => {
+                        top -= 2;
+                        let helper = match op {
+                            I::AddChecked => "add",
+                            I::SubChecked => "sub",
+                            I::MulChecked => "mul",
+                            I::DivChecked => "divide",
+                            _ => unreachable!(),
+                        };
+                        writeln!(code," {{ int e={helper}(s[{top}],s[{}],s+{top}); if(e) return e; }}",top+1)
+                    }
+                }.unwrap();
+                top += 1;
+            }
+            debug_assert_eq!(top, 1);
+            code.push_str(" *out=s[0]; return 0;\n}\n");
+        }
+    }
+    code
+}

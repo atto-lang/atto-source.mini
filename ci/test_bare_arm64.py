@@ -132,19 +132,24 @@ def run(root, target, source, cases):
         print("Freestanding", target, len(cases), "ABI cases passed,", len(code), "code bytes")
 
 
+def fixtures():
+    yield SOURCE, CASES + list(differential_cases())
+    for expression, op in [(b"a-b", lambda a,b: a-b), (b"-a", lambda a,b: -a)]:
+        source = b"fnc main(int a,int b,int c,int d):int{return " + expression + b";}"
+        tests = []
+        edges = (MIN, MIN+1, -1, 0, 1, MAX-1, MAX)
+        for a in edges:
+            for b in (edges if expression == b"a-b" else [0]):
+                result = op(a,b)
+                expected = (0,result) if MIN <= result <= MAX else (1,SENTINEL)
+                tests.append(((a,b,0,0), *expected))
+        yield source, tests
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--target", choices=ABIS, default="arm64")
     with tempfile.TemporaryDirectory() as directory:
         target = parser.parse_args().target
-        run(Path(directory), target, SOURCE, CASES + list(differential_cases()))
-        for expression, op in [(b"a-b", lambda a,b: a-b), (b"-a", lambda a,b: -a)]:
-            source = b"fnc main(int a,int b,int c,int d):int{return " + expression + b";}"
-            tests = []
-            edges = (MIN, MIN+1, -1, 0, 1, MAX-1, MAX)
-            for a in edges:
-                for b in (edges if expression == b"a-b" else [0]):
-                    result = op(a,b)
-                    expected = (0,result) if MIN <= result <= MAX else (1,SENTINEL)
-                    tests.append(((a,b,0,0), *expected))
+        for source, tests in fixtures():
             run(Path(directory), target, source, tests)
