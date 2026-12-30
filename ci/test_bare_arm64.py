@@ -134,6 +134,23 @@ def run(root, target, source, cases):
 
 def fixtures():
     yield SOURCE, CASES + list(differential_cases())
+    yield b"""fnc main(int a,int b,int c,int d):int{
+        int x=a; BorrowMut<int> view=borrow! mut x; view.write(b);
+        if x eq 0 then return a; fi
+        if x == c then return d+1; else return a/c; fi
+    }""", [
+        ((42, 0, 0, MAX), 0, 42),
+        ((MIN, -1, -1, 41), 0, 42),
+        ((84, 1, 2, MAX), 0, 42),
+        ((1, 1, 1, MAX), 1, SENTINEL),
+        ((1, 1, 0, 0), 2, SENTINEL),
+        ((MIN, 1, -1, 0), 1, SENTINEL),
+        ((31, 2**32, 0, 41), 2, SENTINEL),
+    ]
+    yield b"""fnc main(int a,int b,int c,int d):int{
+        if a/b eq c then return d; fi return 0;
+    }""", [((1, 0, 0, 42), 2, SENTINEL), ((MIN, -1, 1, 2), 1, SENTINEL),
+            ((-13, 3, -4, 42), 0, 42), ((-13, 3, -5, 42), 0, 0)]
     # The first write can fail even if the second overwrites its result.
     yield b"""fnc main(int a,int b,int c,int d):int{
         int x=a; BorrowMut<int> v=borrow! mut x;

@@ -83,6 +83,23 @@ their values, and an error stops execution even if a later write would
 overwrite the result. Control flow joins and resource destructors remain
 unimplemented.
 
+### Conditional returns
+
+After local declarations, writes and drops, a function may finish with
+a sequence of equality guards and a required fallback.
+
+```atto
+fnc main(int a, int b):int {
+    if b eq 0 then return 0; fi
+    if b == 1 then return a; else return a/b; fi
+}
+```
+
+Each condition evaluates left to right. Only the selected return runs.
+All arms undergo ownership, call and constant arithmetic checks before
+pruning. Conditions compare signed 64-bit values. Nested statements,
+branch-local declarations and loops are outside this source subset.
+
 ### Control-flow ownership verification
 
 The compiler cross-checks each scalar function's implicit cleanup order
@@ -94,8 +111,8 @@ an access. Cleanup follows reverse acquisition order on each path.
 The verifier accepts up to 128 blocks, 1,024 events and 1,024 distinct
 block-entry states, with a total processing budget of 65,536 block and
 event visits. Exceeding a bound rejects the graph. Owner slots are
-single-assignment and each loan has a unique definition site. This
-does not enable source-level branches, loops or runtime destructors.
+single-assignment and each loan has a unique definition site. Source guards use this verifier.
+Loops and executable destructors remain unsupported in source.
 
 ### Freestanding 16-bit pointer export
 

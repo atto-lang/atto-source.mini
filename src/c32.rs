@@ -28,6 +28,16 @@ pub fn emit(p: &Program, bytes: u8) -> String {
             let mut top = 0;
             for &ins in &f.instructions {
                 match ins {
+                    I::IfEq => {
+                        code.push_str(" if (s[0]==s[1]) {\n");
+                        top = 0;
+                        continue;
+                    }
+                    I::ReturnArm => {
+                        code.push_str(" *out=s[0]; return 0; }\n");
+                        top = 0;
+                        continue;
+                    }
                     I::StoreLocal(slot) => {
                         top -= 1;
                         writeln!(code, " word l{slot}=s[{top}]; (void)l{slot};").unwrap();

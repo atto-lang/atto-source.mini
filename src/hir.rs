@@ -8,6 +8,7 @@ use crate::expr::{self, Expr as AstExpr, Op as AstOp};
 #[derive(Debug,Clone,PartialEq,Eq)] pub struct Expr{pub ty:Type,pub kind:ExprKind}
 #[derive(Debug,Clone,PartialEq,Eq)] pub struct Local{pub write_to:Option<usize>,pub loan:Option<crate::ownership::AccessKind>,pub transfer:bool,pub name:String,pub ty:Type,pub initializer:Expr,pub is_const:bool}
 #[derive(Debug,Clone,PartialEq,Eq)] pub struct Function{
+ pub guards:Vec<[Expr;3]>,
  pub name:String,pub parameter_names:Vec<String>,pub locals:Vec<Local>,pub result:Expr
 }
 #[derive(Debug,Clone,PartialEq,Eq)] pub struct Program{pub functions:Vec<Function>,pub entry:usize,pub max_call_depth:usize}
@@ -24,12 +25,18 @@ pub fn lower(ast:&expr::Program)->Result<Program,String>{
    nodes+=1;if nodes>512{return Err("E_MINI_HIR: node budget exceeded".into());}
   }
   let result=lower_expr(&function.result,&function.params,function.locals.len(),&function.locals,ast)?;
-  verify_lifetimes(&locals,&result,&function.drops)?;
-  functions.push(Function{name:function.name.clone(),parameter_names:function.params.clone(),locals,result});
+  let lower_guard = |e| lower_expr(e,&function.params,function.locals.len(),&function.locals,ast);
+  let mut guards = Vec::new();
+  for [a,b,value] in &function.guards {
+   guards.push([lower_guard(a)?,lower_guard(b)?,lower_guard(value)?]);
+  }
+  verify_lifetimes(&locals,&guards,&result,&function.drops)?;
+  functions.push(Function{guards,name:function.name.clone(),parameter_names:function.params.clone(),locals,result});
  }
  let mut edges=vec![Vec::<usize>::new();functions.len()];
  for (i,f) in functions.iter().enumerate(){
   for local in &f.locals{collect_calls(&local.initializer,&mut edges[i]);}
+  for e in f.guards.iter().flatten(){collect_calls(e,&mut edges[i]);}
   collect_calls(&f.result,&mut edges[i]);
  }
  let mut state=vec![0u8;functions.len()];
@@ -108,7 +115,7 @@ fn lower_expr(ast:&AstExpr,params:&[String],visible_locals:usize,decls:&[expr::L
 
 // Verify every function before reachability pruning or constant folding.
 // Scalar copies are independent. A logical drop has no runtime destructor.
-fn verify_lifetimes(locals: &[Local], result: &Expr, drops: &[(usize, usize)]) -> Result<(), String> {
+fn verify_lifetimes(locals: &[Local], guards: &[[Expr;3]], result: &Expr, drops: &[(usize, usize)]) -> Result<(), String> {
     use crate::ownership::{finish_scope, Operation};
     fn reads(expr: &Expr, events: &mut Vec<Operation>) {
         match &expr.kind {
@@ -167,16 +174,32 @@ fn verify_lifetimes(locals: &[Local], result: &Expr, drops: &[(usize, usize)]) -
         }
     }
     if pending.next().is_some() { return Err("E_MINI_OWNERSHIP: invalid drop order".into()); }
-    reads(result, &mut events);
-    // Cross-check cleanup while the source frontend emits a single block.
     use crate::ownership::flow::{check, Block, Exit};
+    let mut ranges = Vec::new();
+    let mut start = 0;
+    for [left,right,value] in guards {
+        reads(left,&mut events);
+        reads(right,&mut events);
+        let i = ranges.len();
+        ranges.push((start..events.len(), Exit::Branch(i+1,i+2)));
+        start = events.len();
+        reads(value,&mut events);
+        ranges.push((start..events.len(), Exit::Return));
+        start = events.len();
+    }
+    reads(result, &mut events);
+    ranges.push((start..events.len(),Exit::Return));
+    let blocks: Vec<_> = ranges.into_iter().map(|(range,exit)| Block {
+        events: &events[range], exit
+    }).collect();
+    let paths = check(&blocks)?;
+    // Guards only read scalars, so all exits must agree on live owners.
     let linear = finish_scope(&events)?;
-    let paths = check(&[Block { events: &events, exit: Exit::Return }])?;
     let implicit = linear.iter().filter_map(|op| match op {
         Operation::Drop { owner } => Some(*owner),
         _ => None,
     }).skip(drops.len());
-    if paths.len() != 1 || !implicit.eq(paths[0].owners.iter().copied()) {
+    if paths.len() != guards.len()+1 || paths.iter().any(|p| !implicit.clone().eq(p.owners.iter().copied())) {
         return Err("E_MINI_OWNERSHIP: cleanup plans disagree".into());
     }
     Ok(())
