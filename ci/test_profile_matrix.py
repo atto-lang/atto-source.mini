@@ -35,6 +35,11 @@ def check(mode):
         if control.stdout[4:6] != bytes([2, 1]) or int.from_bytes(
                 control.stdout[18:20], "little") != machine:
             raise RuntimeError((mode, "wrong ELF class, byte order or machine"))
+    for selector in ("alloc.arena", "'alloc.box'", "std.io", '"std.assert"'):
+        source = f"import namespace unit from {selector}; " + MAIN
+        result = invoke(mode, source)
+        if result.returncode != 1 or result.stdout or not result.stderr.startswith(b"E_MINI_PROFILE:"):
+            raise RuntimeError((mode, source, result.returncode, result.stderr))
     cases = ["define actor Worker as end " + MAIN,
              "define supervisor Root as end " + MAIN,
              "fnc dead():int{return spawn Worker();} " + MAIN]

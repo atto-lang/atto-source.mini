@@ -24,6 +24,32 @@ The source lock must use the independently approved tool/profile revision; the l
 
 ## First scalar import
 
-The compiler accepts one typed import, `import fnc identity from core.identity;`. It parses the pinned shared source through the scalar frontend. Other modules, aliases and package imports are unsupported. There is no filesystem fallback.
+The scalar compiler accepts one registered import per file. The public
+function comes from the pinned shared source. These equivalent examples
+belong in separate programs.
+
+```atto
+import fnc identity from core.identity;
+import fnc identity as id from "core.identity";
+import ns identity as lib from 'core.identity';
+```
+
+The last spelling exposes `lib.identity(42)`. The alias replaces the original
+binding. Namespace imports accept `namespace`, `ns` or the default kind.
+The subset excludes alias paths, package lookup and filesystem fallback.
+
+| Layer | Mini admission |
+| --- | --- |
+| core | Only reviewed, dependency-closed freestanding units. Currently only identity. |
+| alloc | Requires an explicit allocator provider. None is registered yet. |
+| std | Requires a hosted target and registered units. None are shipped yet. |
+
+The shared hosted-std profile is a target for Mini. Its catalog is not
+a list of implemented units. Freestanding targets reject hosted imports.
+Build and runtime permission flags cannot introduce a provider.
+
+The native CI gate checks the layer graph and canonical source bytes,
+then executes the platform v2 import corpus. See the [layer rules](https://github.com/atto-lang/atto-spec/blob/a37ca67490aa21c9ea5ccad0811dcfed49fb30c8/language/core-alloc-std-libraries-v1.md)
+and [v2 selectors](https://github.com/atto-lang/atto-spec/blob/a37ca67490aa21c9ea5ccad0811dcfed49fb30c8/language/static-imports-v2.md).
 
 Before pruning, Mini validates every function. It retains direct calls reachable from the entry point and checks remapped function indices, stack depth and arity. This assumes a single root without callbacks, initialization or indirect calls. The Linux tests inspect symbols and execute direct and transitive imports. The cross-target harness executes the transitive case on AMD64 and emulated AArch64.

@@ -6,7 +6,7 @@ const MAX_LOCALS: usize = 64;
 const MAX_FUNCTIONS: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Token { EqEq, BorrowBang, DropBang, Transfer, CopyBang, Word(String), Number(String), Punct(char), Arrow }
+enum Token { Selector(String), EqEq, BorrowBang, DropBang, Transfer, CopyBang, Word(String), Number(String), Punct(char), Arrow }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Compare { Eq, Lt, Gt }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,7 +35,7 @@ pub struct FunctionDecl {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Program { pub functions: Vec<FunctionDecl>, pub entry: usize }
 
-struct Parser { tokens: Vec<Token>, at: usize, depth: usize, params: Vec<String>, locals: Vec<LocalDecl> }
+struct Parser { import: Option<(String, bool)>, tokens: Vec<Token>, at: usize, depth: usize, params: Vec<String>, locals: Vec<LocalDecl> }
 
 impl Parser {
     fn new(source: &str) -> Result<Self, String> {
@@ -47,6 +47,18 @@ impl Parser {
             if bytes[i].is_ascii_whitespace(){i+=1;continue;}
             let start=i;
             match bytes[i] {
+                quote @ (b'"' | b'\'') => {
+                    i+=1;
+                    while i<bytes.len() && bytes[i]!=quote {
+                        if !bytes[i].is_ascii_alphanumeric() && !matches!(bytes[i],b'_'|b'.') {
+                            return Err("E_MINI_IMPORT: invalid builtin selector".into());
+                        }
+                        i+=1;
+                    }
+                    if i==bytes.len(){return Err("E_MINI_IMPORT: unterminated selector".into());}
+                    tokens.push(Token::Selector(source[start+1..i].into()));
+                    i+=1;
+                }
                 b if b.is_ascii_alphabetic()||b==b'_' => {
                     i+=1; while i<bytes.len()&&(bytes[i].is_ascii_alphanumeric()||bytes[i]==b'_'){i+=1;}
                     let word=&source[start..i];
@@ -79,7 +91,7 @@ impl Parser {
             }
             if tokens.len()>MAX_TOKENS{return Err("E_MINI_PARSE: token budget exceeded".into());}
         }
-        Ok(Self{tokens,at:0,depth:0,params:Vec::new(),locals:Vec::new()})
+        Ok(Self{import:None,tokens,at:0,depth:0,params:Vec::new(),locals:Vec::new()})
     }
     fn peek(&self)->Option<&Token>{self.tokens.get(self.at)}
     fn take(&mut self)->Result<Token,String>{
@@ -92,32 +104,68 @@ impl Parser {
     fn expect_punct(&mut self,p:char)->Result<(),String>{
         match self.take()?{Token::Punct(x) if x==p=>Ok(()),_=>Err(format!("E_MINI_PARSE: expected punctuation {p}"))}
     }
+    fn check_binding(&self, name: &str) -> Result<(),String> {
+        if self.import.as_ref().is_some_and(|(binding,_)| binding==name) {
+            return Err("E_MINI_IMPORT: imported binding collision".into());
+        }
+        Ok(())
+    }
+
+    fn registered_import(&mut self) -> Result<(),String> {
+        self.expect_word("import")?;
+        let namespace = match self.peek() {
+            Some(Token::Word(w)) if w=="fnc" => { self.at+=1; false }
+            Some(Token::Word(w)) if w=="namespace" || w=="ns" => { self.at+=1; true }
+            _ => true,
+        };
+        let Token::Word(export) = self.take()? else {
+            return Err("E_MINI_IMPORT: expected export name".into());
+        };
+        let binding = if matches!(self.peek(),Some(Token::Word(w)) if w=="as") {
+            self.at+=1;
+            let Token::Word(alias)=self.take()? else {
+                return Err("E_MINI_IMPORT: expected import alias".into());
+            };
+            alias
+        } else { export.clone() };
+        self.expect_word("from")?;
+        let selector = match self.take()? {
+            Token::Selector(s) => s,
+            Token::Word(layer) => {
+                self.expect_punct('.')?;
+                let Token::Word(unit)=self.take()? else {
+                    return Err("E_MINI_IMPORT: expected unit name".into());
+                };
+                format!("{layer}.{unit}")
+            }
+            _ => return Err("E_MINI_IMPORT: expected builtin selector".into()),
+        };
+        self.expect_punct(';')?;
+        match selector.split_once('.') {
+            Some(("alloc",_)) => return Err("E_MINI_PROFILE: alloc requires an explicit allocator provider; none registered".into()),
+            Some(("std",_)) => return Err("E_MINI_PROFILE: std requires a hosted target and a registered hosted unit".into()),
+            Some(("core","identity")) if export=="identity" => {}
+            _ => return Err("E_MINI_IMPORT: unregistered library unit or export".into()),
+        }
+        if matches!(binding.as_str(),"return"|"if"|"else"|"fi"|"then"|"int"|"const"|"fnc"|"import"|"as"|"from"|"pub"|"namespace"|"module"|"ns"|"main") {
+            return Err("E_MINI_IMPORT: invalid binding".into());
+        }
+        self.import=Some((binding,namespace));
+        Ok(())
+    }
+
     fn parse_program(mut self)->Result<Program,String>{
         let mut functions=Vec::new();
-        // Stage 4 admits precisely one typed, statically registered builtin.
-        // No filesystem lookup, package fallback, or runtime provider loading.
-        let mut imported=false;
         if matches!(self.peek(),Some(Token::Word(w)) if w=="import"){
-            self.expect_word("import")?;
-            self.expect_word("fnc")?;
-            self.expect_word("identity")?;
-            self.expect_word("from")?;
-            self.expect_word("core")?;
-            self.expect_punct('.')?;
-            self.expect_word("identity")?;
-            self.expect_punct(';')?;
+            self.registered_import()?;
             let canonical=include_str!("../library/core/identity.atto");
             let units=Parser::new(canonical)?.parse_functions(Vec::new())?;
             if units.len()!=1||units[0].name!="identity"||units[0].params.len()!=1{
                 return Err("E_MINI_IMPORT: invalid registered core.identity export".into());
             }
             functions.extend(units);
-            imported=true;
         }
         let functions=self.parse_functions(functions)?;
-        if imported && functions.iter().skip(1).any(|f| f.params.iter().any(|p|p=="identity")||f.locals.iter().any(|l|l.name=="identity")){
-            return Err("E_MINI_IMPORT: imported binding collision".into());
-        }
         let entry=functions.iter().position(|f|f.name=="main").ok_or("E_MINI_PARSE: missing main function")?;
         Ok(Program{functions,entry})
     }
@@ -127,6 +175,7 @@ impl Parser {
             if matches!(self.peek(),Some(Token::Word(w)) if w=="pub"){self.at+=1;}
             self.expect_word("fnc")?;
             let name=match self.take()?{Token::Word(n)=>n,_=>return Err("E_MINI_PARSE: expected function name".into())};
+            self.check_binding(&name)?;
             if functions.iter().any(|f:&FunctionDecl|f.name==name){return Err(format!("E_MINI_PARSE: duplicate function {name}"));}
             self.params.clear();self.locals.clear();
             self.expect_punct('(')?;
@@ -135,6 +184,7 @@ impl Parser {
                     let first=match self.take()?{Token::Word(n)=>n,_=>return Err("E_MINI_PARSE: expected parameter or type".into())};
                     let param=if first=="int"{match self.take()?{Token::Word(n)=>n,_=>return Err("E_MINI_PARSE: expected parameter name".into())}}
                     else{self.expect_punct(':')?;self.expect_word("int")?;first};
+                    self.check_binding(&param)?;
                     if self.params.len()>=MAX_PARAMS||self.params.contains(&param){return Err("E_MINI_PARSE: duplicate or excessive parameters".into());}
                     self.params.push(param);
                     match self.peek(){Some(Token::Punct(','))=>self.at+=1,Some(Token::Punct(')'))=>break,_=>return Err("E_MINI_PARSE: expected comma or )".into())}
@@ -297,6 +347,7 @@ impl Parser {
             self.expect_word("int")?;
         }
         let name=match self.take()?{Token::Word(n)=>n,_=>return Err("E_MINI_PARSE: expected local name".into())};
+        self.check_binding(&name)?;
         if self.locals.len()>=MAX_LOCALS||self.params.contains(&name)||self.locals.iter().any(|l|l.name==name){return Err(format!("E_MINI_PARSE: duplicate or excessive local {name}"));}
         self.expect_punct('=')?;
         // This profile admits explicit transfers only as whole local initializers.
@@ -342,7 +393,21 @@ impl Parser {
     fn parse_primary(&mut self)->Result<Expr,String>{
         match self.take()?{
             Token::Number(s)=>Ok(Expr::Literal(parse_positive(&s)?)),
-            Token::Word(name)=>{
+            Token::Word(mut name)=>{
+                if let Some((binding,namespace))=&self.import {
+                    if *binding==name {
+                        if *namespace {
+                            self.expect_punct('.')?;
+                            self.expect_word("identity")?;
+                        }
+                        if self.peek()!=Some(&Token::Punct('(')) {
+                            return Err("E_MINI_IMPORT: expected direct function call".into());
+                        }
+                        name="identity".into();
+                    } else if name=="identity" && self.peek()==Some(&Token::Punct('(')) {
+                        return Err("E_MINI_IMPORT: identity not bound by this import".into());
+                    }
+                }
                 if matches!(self.peek(),Some(Token::Punct('('))){
                     self.at+=1;let mut args=Vec::new();
                     if !matches!(self.peek(),Some(Token::Punct(')'))){
@@ -414,4 +479,35 @@ mod tests{
   assert!(parse_program("pub fnc main(): int { int x = y; int y = 2; return x; }").is_err());
   assert!(parse_program("define actor A as end").is_err());
  }
+}
+
+#[cfg(test)]
+mod import_tests {
+    use super::*;
+
+    #[test]
+    fn reserved_imports_cannot_be_shadowed_inside_branches() {
+        for body in [
+            "if 0 eq 1 then int identity=0; ^ identity; fi ^ 42;",
+            "if 0 eq 1 then ^ 42; else const int identity=0; ^ 1; fi",
+        ] {
+            let source=format!("import fnc identity from core.identity; fnc main():int{{{body}}}");
+            assert!(parse_program(&source).unwrap_err().contains("binding collision"));
+        }
+    }
+
+    #[test]
+    fn alias_does_not_create_a_second_binding() {
+        for bad in [
+            "import fnc identity as id from core.identity; fnc main():int{^ identity(42);}",
+            "import ns identity from core.identity; fnc main():int{^ identity(42);}",
+            "import ns identity as id from core.identity; fnc main():int{^ id.other(42);}",
+            "import ns identity as id from core.identity; fnc main(int id):int{^ 1;}",
+            "import fnc identity from 'core.identity.extra'; fnc main():int{^ 1;}",
+            "import fnc identity from pkg 'core.identity'; fnc main():int{^ 1;}",
+            "import fnc identity from 'core/../identity'; fnc main():int{^ 1;}",
+        ] {
+            assert!(parse_program(bad).is_err(),"{bad}");
+        }
+    }
 }
