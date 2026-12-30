@@ -67,6 +67,7 @@ jobs:
           git -C "$rust" checkout --detach FETCH_HEAD
           test "$(git -C "$rust" rev-parse HEAD)" = "$revision"
           (cd "$rust" && cargo build --locked -j1 --bin attoc --target-dir "$RUNNER_TEMP/wasm-build")
+          (cd "$rust" && ATTOC="$RUNNER_TEMP/wasm-build/debug/attoc" node tests/canonical_identity_v2.mjs)
           python3 ci/test_return_parity.py --mini target/release/atto-mini --attoc "$RUNNER_TEMP/wasm-build/debug/attoc"
   cross-linux:
     runs-on: ubuntu-24.04
