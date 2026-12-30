@@ -44,7 +44,7 @@ jobs:
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends z3
-          for proof in checked_add_i64 checked_mul_i64 ownership_exclusivity; do
+          for proof in checked_add_i64 checked_mul_i64 rv64_overflow_i64 ownership_exclusivity; do
             result="$(timeout 30 z3 "verification/smt/$proof.smt2")"
             echo "$proof $result"
             test "$result" = unsat
