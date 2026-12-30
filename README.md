@@ -46,6 +46,19 @@ the compiled guest directly in CPU emulation. The stack limit applies to
 this fixture only. Board startup, interrupts, physical devices and
 worst-case timing remain unqualified.
 
+### Freestanding RV64 scalar probe
+
+Build with `cargo build --locked --features freestanding-rv64` and use
+`emit-object --target=riscv64gc-unknown-none-elf`. This opt-in target
+uses the same checked scalar contract as ARM64. Four signed 64-bit
+arguments occupy a0–a3 and the output pointer goes in a4. The status
+returns in a0. Only read the output on success.
+
+With the same host dependencies as the ARM64 test, run
+`python3 ci/test_bare_arm64.py --target rv64`. The harness calls the
+linked entry directly under emulation. This covers neither RV32 nor board
+initialization. The Mini runtime exclusions apply unchanged.
+
 ### Linux cross-compilation
 
 The default compiler emits native objects. Build with `cargo build --locked --features cross-linux` to enable explicit Linux targets. For example, run the following from the repository root on an x86_64 Linux host with GCC, the AArch64 GNU cross-toolchain and QEMU user mode installed.

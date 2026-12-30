@@ -24,6 +24,7 @@ fn function_signature(module:&ObjectModule,parameters:usize)->cranelift_codegen:
  sig.returns.push(AbiParam::new(types::I32));sig
 }
 fn emit(program:&mir::Program, target:Option<&str>)->Result<Vec<u8>,String>{
+ let rv64=target==Some("riscv64gc-unknown-none-elf");
  let builder = match target {
   None if cfg!(all(target_os="linux",target_endian="little",target_pointer_width="64",
                    any(target_arch="x86_64",target_arch="aarch64"))) =>
@@ -32,6 +33,11 @@ fn emit(program:&mir::Program, target:Option<&str>)->Result<Vec<u8>,String>{
   #[cfg(feature="cross-linux")]
   Some(name @ ("x86_64-unknown-linux-gnu" | "aarch64-unknown-linux-gnu")) => {
       let triple = name.parse().map_err(|_| "E_MINI_TARGET: invalid triple")?;
+      cranelift_codegen::isa::lookup(triple).map_err(|e|format!("E_MINI_TARGET: {e}"))?
+  },
+  #[cfg(feature="freestanding-rv64")]
+  Some("riscv64gc-unknown-none-elf") => {
+      let triple = "riscv64gc-unknown-none-elf".parse().map_err(|_| "E_MINI_TARGET: invalid RV64 triple")?;
       cranelift_codegen::isa::lookup(triple).map_err(|e|format!("E_MINI_TARGET: {e}"))?
   },
   #[cfg(feature="freestanding-arm64")]
@@ -100,7 +106,12 @@ fn emit(program:&mir::Program, target:Option<&str>)->Result<Vec<u8>,String>{
     }
     I::NegChecked=>{
      let value=values.pop().ok_or("E_MINI_INTERNAL: MIR stack underflow")?;
-     let zero=b.ins().iconst(types::I64,0);let(result,overflow)=b.ins().ssub_overflow(zero,value);
+     let(result,overflow)=if rv64 {
+      (b.ins().ineg(value), b.ins().icmp_imm_s(IntCC::Equal,value,i64::MIN))
+     } else {
+      let zero=b.ins().iconst(types::I64,0);
+      b.ins().ssub_overflow(zero,value)
+     };
      let ok=b.create_block();b.ins().brif(overflow,overflow_block,&[],ok,&[]);
      b.switch_to_block(ok);b.seal_block(ok);values.push(result);
     }
@@ -108,7 +119,25 @@ fn emit(program:&mir::Program, target:Option<&str>)->Result<Vec<u8>,String>{
      let right=values.pop().ok_or("E_MINI_INTERNAL: MIR stack underflow")?;
      let left=values.pop().ok_or("E_MINI_INTERNAL: MIR stack underflow")?;
      let(result,overflow)=match ins{
+      I::AddChecked|I::SubChecked if rv64=>{
+       // On overflow the sign changes from the left operand. Addition
+       // requires equal operand signs and subtraction requires opposite signs.
+       let add=matches!(ins,I::AddChecked);
+       let result=if add { b.ins().iadd(left,right) } else { b.ins().isub(left,right) };
+       let changed=b.ins().bxor(left,result);
+       let other=if add { b.ins().bxor(right,result) } else { b.ins().bxor(left,right) };
+       let bits=b.ins().band(changed,other);
+       (result,b.ins().icmp_imm_s(IntCC::SignedLessThan,bits,0))
+      }
       I::AddChecked=>b.ins().sadd_overflow(left,right),I::SubChecked=>b.ins().ssub_overflow(left,right),
+      I::MulChecked if rv64=>{
+       // RV64 lacks the combined Cranelift operation. A signed product fits
+       // exactly when its upper half sign-extends the lower half.
+       let low=b.ins().imul(left,right);
+       let high=b.ins().smulhi(left,right);
+       let sign=b.ins().sshr_imm_u(low,63);
+       (low,b.ins().icmp(IntCC::NotEqual,high,sign))
+      }
       I::MulChecked=>b.ins().smul_overflow(left,right),_=>unreachable!()
      };
      let ok=b.create_block();b.ins().brif(overflow,overflow_block,&[],ok,&[]);
@@ -179,4 +208,21 @@ fn main(){if let Err(e)=run(){eprintln!("{e}");std::process::exit(1);}}
   let ast=expr::parse_program(src).unwrap();let h=hir::lower(&ast).unwrap();let m=mir::lower(&h).unwrap();
   assert_emits(&m);
  }
+}
+
+#[cfg(test)]
+mod rv64_tests {
+    use super::*;
+    #[test]
+    fn rv64_is_explicit_and_does_not_enable_rv32() {
+        let source = "fnc main():int{return 42;}";
+        let obj = compile_source(source, Some("riscv64gc-unknown-none-elf"));
+        #[cfg(feature="freestanding-rv64")]
+        assert_eq!(&obj.unwrap()[..6], b"\x7fELF\x02\x01");
+        #[cfg(not(feature="freestanding-rv64"))]
+        assert!(obj.unwrap_err().starts_with("E_MINI_TARGET"));
+        for triple in ["riscv32im-unknown-none-elf", "riscv64gc-unknown-linux-gnu", "riscv64gc-unknown-none-elf-extra"] {
+            assert!(compile_source(source, Some(triple)).unwrap_err().starts_with("E_MINI_TARGET"));
+        }
+    }
 }

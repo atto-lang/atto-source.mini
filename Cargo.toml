@@ -23,3 +23,4 @@ strip = true
 # Native-only by default to keep the toolchain small.
 cross-linux = ["cranelift-codegen/x86", "cranelift-codegen/arm64"]
 freestanding-arm64 = ["cranelift-codegen/arm64"]
+freestanding-rv64 = ["cranelift-codegen/riscv64"]
