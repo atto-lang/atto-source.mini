@@ -182,7 +182,7 @@ fn emit(plan: Plan) -> Result<Vec<u8>, String> {
         }
     }
     b.ins().return_(&[stack.pop().ok_or(BAD)?]);
-    b.finalize();
+    b.finalize(module.target_config());
     module
         .define_function(id, &mut ctx)
         .map_err(|e| e.to_string())?;
