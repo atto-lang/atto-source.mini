@@ -1,6 +1,6 @@
 //! Stage 4: multi-function scalar HIR -> verified MIR -> Cranelift AOT objects.
 #![forbid(unsafe_code)]
-#[cfg(feature="freestanding-c32")]
+#[cfg(any(feature="freestanding-c32",feature="freestanding-c16"))]
 mod c32;
 mod expr;mod hir;mod mir;
 pub mod ownership;
@@ -180,11 +180,17 @@ fn verified_program(source:&str)->Result<mir::Program,String>{
 fn run()->Result<(),String>{
  let args:Vec<_>=std::env::args_os().skip(1).collect();
  if args.len()==1&&args[0]=="--version"{println!("atto-mini {} (stage 4 pure calls; uncertified)",env!("CARGO_PKG_VERSION"));return Ok(());}
- #[cfg(feature="freestanding-c32")]
- let export_c = args.len()==1 && args[0]=="emit-c32";
- let target = match args.as_slice() {
+ #[cfg(any(feature="freestanding-c32",feature="freestanding-c16"))]
+ let export_c = match args.as_slice() {
   #[cfg(feature="freestanding-c32")]
-  [_] if export_c => None,
+  [cmd] if cmd=="emit-c32" => Some(4),
+  #[cfg(feature="freestanding-c16")]
+  [cmd] if cmd=="emit-c16" => Some(2),
+  _ => None,
+ };
+ let target = match args.as_slice() {
+  #[cfg(any(feature="freestanding-c32",feature="freestanding-c16"))]
+  [_] if export_c.is_some() => None,
   [cmd] if cmd=="emit-object" => None,
   [cmd, option] if cmd=="emit-object" => Some(option.to_str()
       .and_then(|s|s.strip_prefix("--target=")).ok_or("E_MINI_TARGET: expected --target=TRIPLE")?),
@@ -192,9 +198,9 @@ fn run()->Result<(),String>{
  };
  let mut source=String::new();std::io::stdin().lock().take((LIMIT+1)as u64).read_to_string(&mut source).map_err(|e|e.to_string())?;
  if source.len()>LIMIT{return Err("E_MINI_STAGE4: source limit exceeded".into());}
- #[cfg(feature="freestanding-c32")]
- if export_c {
-  let code=c32::emit(&verified_program(&source)?);
+ #[cfg(any(feature="freestanding-c32",feature="freestanding-c16"))]
+ if let Some(bytes)=export_c {
+  let code=c32::emit(&verified_program(&source)?,bytes);
   return std::io::stdout().lock().write_all(code.as_bytes()).map_err(|e|e.to_string());
  }
  let object=compile_source(&source,target)?;std::io::stdout().lock().write_all(&object).map_err(|e|e.to_string())

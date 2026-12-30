@@ -21,7 +21,7 @@ Verify the linked executable independently of the compiler. Check guest and whol
 - No actor syntax admission, scheduler, mailbox, supervision, actor heaps, placement, actor transport or actor hot loading. Reject actor-dependent code before executable IR; do not emulate actors with threads.
 - Preserve canonical non-actor Atto semantics, including checked arithmetic, ownership-bang operations, types, errors, effects and capabilities. Unsupported features fail closed.
 - No mandatory event loop or worker threads; optional non-actor concurrency is a later separately verified capability, not part of the initial core.
-- Keep runtime and compiler dependencies separate. Use Cranelift for native object emission. The opt-in C32 path exports verified scalar MIR to a freestanding C cross-compiler. Both link at build time, with no Cranelift/JIT libraries in guest executables. No LLVM dependency.
+- Keep runtime and compiler dependencies separate. Use Cranelift for native object emission. The opt-in C16 and C32 paths export verified scalar MIR to a freestanding C cross-compiler. Both link at build time, with no Cranelift/JIT libraries in guest executables. No LLVM dependency.
 - Reuse compatible frontend/lowering components with atto-source.cranelift and atto-source.rs rather than silently developing an incompatible dialect.
 
 ## Evidence and current status
@@ -50,6 +50,23 @@ This subset requires a named local and a whole initializer. It rejects
 moves from parameters, uses after transfer, double moves and attempts to
 drop the old name. The general resource and borrowing rules remain outside
 the scalar implementation.
+
+### Freestanding 16-bit pointer export
+
+Build with `cargo build --locked --features freestanding-c16` and run
+`target/debug/atto-mini emit-c16 < program.atto > guest.c`.
+The two-pointer contract below also applies to C16. The generated static
+assertions require 16-bit pointers and C int, even on an 8-bit AVR.
+Guest arithmetic stays signed 64-bit.
+
+Run `python3 ci/test_c16.py` with the Python dependencies of the C32
+suite. The test host uses AVR GCC with libgcc and simavr for ATmega328P.
+The MSP430 small-model test uses external Clang and LLD 19 with MSPDebug.
+These tools are separate from the Mini compiler and guest runtime.
+Each direct-entry fixture receives four arguments in simulated RAM.
+Tests compare the unchanged arguments, output and status on return.
+This checks CPU execution only. No board reset or peripheral model is
+assumed for these targets.
 
 ### Freestanding 32-bit export
 
