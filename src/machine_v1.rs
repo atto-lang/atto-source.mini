@@ -176,7 +176,7 @@ fn emit(plan: Plan) -> Result<Vec<u8>, String> {
             Op::Zero(i) => {
                 let other = stack.pop().ok_or(BAD)?;
                 let zero = stack.pop().ok_or(BAD)?;
-                let test = b.ins().icmp_imm(IntCC::Equal, args[i], 0);
+                let test = b.ins().icmp_imm_s(IntCC::Equal, args[i], 0);
                 stack.push(b.ins().select(test, zero, other));
             }
         }
