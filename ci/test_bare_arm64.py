@@ -15,8 +15,11 @@ SOURCE = b"""
 fnc divide(int a,int b):int{return a/b;}
 fnc main(int a,int b,int c,int d):int{
     int x=a+b;
-    int y=divide(x,c);
-    drop! x;
+    int original=copy! x;
+    int moved=take! x;
+    int input=move! moved;
+    int y=divide(input,c);
+    drop! original;
     return y*d;
 }
 """

@@ -6,7 +6,7 @@ use crate::expr::{self, Expr as AstExpr, Op as AstOp};
  Literal(i64),Parameter(usize),Local(usize),Call(usize,Vec<Expr>),Neg(Box<Expr>),Binary(BinaryOp,Box<Expr>,Box<Expr>)
 }
 #[derive(Debug,Clone,PartialEq,Eq)] pub struct Expr{pub ty:Type,pub kind:ExprKind}
-#[derive(Debug,Clone,PartialEq,Eq)] pub struct Local{pub name:String,pub ty:Type,pub initializer:Expr,pub is_const:bool}
+#[derive(Debug,Clone,PartialEq,Eq)] pub struct Local{pub transfer:bool,pub name:String,pub ty:Type,pub initializer:Expr,pub is_const:bool}
 #[derive(Debug,Clone,PartialEq,Eq)] pub struct Function{
  pub name:String,pub parameter_names:Vec<String>,pub locals:Vec<Local>,pub result:Expr
 }
@@ -20,7 +20,7 @@ pub fn lower(ast:&expr::Program)->Result<Program,String>{
   let mut nodes=0usize;let mut locals=Vec::with_capacity(function.locals.len());
   for (i,local) in function.locals.iter().enumerate(){
    let initializer=lower_expr(&local.initializer,&function.params,i,&function.locals,ast)?;
-   locals.push(Local{name:local.name.clone(),ty:Type::I64,initializer,is_const:local.is_const});
+   locals.push(Local{transfer:local.transfer,name:local.name.clone(),ty:Type::I64,initializer,is_const:local.is_const});
    nodes+=1;if nodes>512{return Err("E_MINI_HIR: node budget exceeded".into());}
   }
   let result=lower_expr(&function.result,&function.params,function.locals.len(),&function.locals,ast)?;
@@ -123,8 +123,17 @@ fn verify_lifetimes(locals: &[Local], result: &Expr, drops: &[(usize, usize)]) -
     let mut ended = vec![false; locals.len()];
     let mut pending = drops.iter().copied().peekable();
     for (owner, local) in locals.iter().enumerate() {
-        reads(&local.initializer, &mut events);
-        events.push(Operation::Create { owner });
+        if local.transfer {
+            let ExprKind::Local(from) = local.initializer.kind else {
+                return Err("E_MINI_OWNERSHIP: transfer requires a local".into());
+            };
+            if from >= owner { return Err("E_MINI_OWNERSHIP: premature transfer".into()); }
+            events.push(Operation::Move { from, to: owner });
+            ended[from] = true;
+        } else {
+            reads(&local.initializer, &mut events);
+            events.push(Operation::Create { owner });
+        }
         while let Some((boundary, slot)) = pending.peek().copied() {
             if boundary != owner + 1 { break; }
             if slot >= boundary { return Err("E_MINI_OWNERSHIP: premature drop".into()); }
@@ -169,6 +178,37 @@ mod lifetime_tests {
     fn only_standalone_drop_is_admitted() {
         for bad in ["drop ! x;", "drop!x;", "drop!! x;", "drop! (x);", "drop! x+1;", "int y=drop! x;"] {
             assert!(check(&format!("int x=1; {bad} return 0;")).is_err(), "{bad}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod transfer_tests {
+    use super::*;
+    fn check(body: &str) -> Result<Program, String> {
+        let src = format!("fnc unused(int p):int{{int x=p; {body}}} fnc main():int{{return 0;}}");
+        lower(&expr::parse_program(&src)?)
+    }
+    #[test]
+    fn earlier_copies_and_transfer_chain_survive() {
+        check("int a=x; int b=copy! x; int c=take! x; int d=move! c; return a+b+d;").unwrap();
+        check("int take=x; int copy=move! take; drop! copy; return x;").unwrap();
+    }
+    #[test]
+    fn moved_sources_are_unavailable_before_pruning() {
+        for body in [
+            "int y=take! x; return x;",
+            "int y=move! x; int z=take! x; return y;",
+            "int y=take! x; drop! x; return y;",
+            "int y=move! x; int z=copy! x; return z;",
+            "drop! x; int z=take! x; return z;",
+            "int y=take! p; return y;",
+        ] { assert!(check(body).unwrap_err().starts_with("E_MINI_OWNERSHIP"), "{body}"); }
+    }
+    #[test]
+    fn malformed_or_unsupported_operands_are_rejected() {
+        for bad in ["take!x","take ! x","move!! x","copy!! x","take! (x)","move! x+1","copy! 1","rt take x"] {
+            assert!(check(&format!("int y={bad}; return y;")).is_err(), "{bad}");
         }
     }
 }

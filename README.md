@@ -26,9 +26,30 @@ Verify the linked executable independently of the compiler. Check guest and whol
 
 ## Evidence and current status
 
-Current compiler milestone: a restricted Linux x86_64 and AArch64 Cranelift AOT bootstrap accepts `main` with up to four signed-i64 parameters and checked runtime arithmetic (+, -, *, /). It emits an object exporting a status/output-pointer ABI. The parser accepts canonical pub fnc main(): int scalar entry syntax and selected hash-pinned scalar fixtures. Typed HIR and verified stack MIR are explicit stages; ordered single-assignment integer locals now lower through HIR/MIR; direct pure scalar calls now lower through explicit MIR Call instructions; recursive call graphs are rejected until a bounded recursion ABI exists. The ownership ledger checks every straight-line function before optimization. A standalone `drop! name;` ends the lifetime of an initialized scalar local. Earlier copies remain valid. Reading the local or dropping it twice is a compile error, even in unused functions. Parameters are outside this subset. Scalar lifetime termination emits no destructor. General loans, moves, control-flow analysis and resource destruction remain future work. No zero-GC implementation, full-language AOT guest or performance result has yet been certified. The initial implementation must start with actual standalone native guest execution and negative tests, then expand capability-by-capability. See [implementation roadmap](https://github.com/atto-lang/atto-source.mini/issues).
+Current compiler milestone: a restricted Linux x86_64 and AArch64 Cranelift AOT bootstrap accepts `main` with up to four signed-i64 parameters and checked runtime arithmetic (+, -, *, /). It emits an object exporting a status/output-pointer ABI. The parser accepts canonical pub fnc main(): int scalar entry syntax and selected hash-pinned scalar fixtures. Typed HIR and verified stack MIR are explicit stages; ordered single-assignment integer locals now lower through HIR/MIR; direct pure scalar calls now lower through explicit MIR Call instructions; recursive call graphs are rejected until a bounded recursion ABI exists. The ownership ledger checks every straight-line function before optimization. A standalone `drop! name;` ends the lifetime of an initialized scalar local. Earlier copies remain valid. Reading the local or dropping it twice is a compile error, even in unused functions. Parameters are outside this subset. Scalar lifetime termination emits no destructor. General loans, non-scalar moves, control-flow analysis and resource destruction remain future work. No zero-GC implementation, full-language AOT guest or performance result has yet been certified. The initial implementation must start with actual standalone native guest execution and negative tests, then expand capability-by-capability. See [implementation roadmap](https://github.com/atto-lang/atto-source.mini/issues).
 
 Record compiler/source/fixture SHA, toolchain, target, artifact hash, executed guest results, linkage and memory evidence. Zero-step CI is NOT_EXECUTED. Distinguish no tracing collector from no allocations; prove deterministic cleanup, bounded failure and no managed dependency before claiming process zero-GC. Measure compressed distribution, cold compile, cold startup, RSS, binary size and throughput separately.
+
+### Scalar local transfers
+
+A plain scalar initializer and `copy! x` both preserve the source. Explicit
+`take! x` and `move! x` transfer the binding and invalidate the old name.
+The compiler checks every function before pruning, including unused helpers.
+
+```atto
+fnc main(): int {
+    int x = 21;
+    int saved = copy! x;
+    int current = take! x;
+    int next = move! current;
+    return saved + next;
+}
+```
+
+This subset requires a named local and a whole initializer. It rejects
+moves from parameters, uses after transfer, double moves and attempts to
+drop the old name. The general resource and borrowing rules remain outside
+the scalar implementation.
 
 ### Freestanding ARM64 scalar probe
 
@@ -99,7 +120,7 @@ This roadmap is a target, not evidence of implemented features. Before coding, r
 
 ### Phase 3
 
-- [ ] Connect ownership ledger to source CFG; implement moves, loans, escape analysis, deterministic destruction and negative lifetime cases.
+- [ ] Connect ownership ledger to source CFG; implement non-scalar moves, loans, escape analysis, deterministic destruction and negative lifetime cases.
 - [ ] Add positive, negative and regression fixtures; record reproducible commands and exact-head results before advancing.
 
 ### Phase 4

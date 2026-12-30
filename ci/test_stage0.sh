@@ -210,3 +210,12 @@ if "$compiler" emit-object --target=aarch64-unknown-none < "$tmp/drop.atto" > "$
 fi
 test ! -s "$tmp/bare.o"
 grep -q '^E_MINI_TARGET' "$tmp/bare.err"
+
+printf '%s\n' 'fnc main():int{int x=21;int a=copy! x;int b=take! x;int c=move! b;return a+c;}' > "$tmp/transfer.atto"
+run_contract_case "$tmp/transfer.atto" 42
+for invalid in 'return x;' 'drop! x;return y;' 'int z=move! x;return z;'; do
+  if "$compiler" emit-object <<< "fnc main():int{int x=1;int y=take! x;$invalid}" > "$tmp/move.o" 2> "$tmp/move.err"; then exit 1; fi
+  test ! -s "$tmp/move.o"
+  grep -q '^E_MINI_OWNERSHIP' "$tmp/move.err"
+done
+echo MINI_SCALAR_TRANSFER_PASS

@@ -6,7 +6,7 @@ const MAX_LOCALS: usize = 64;
 const MAX_FUNCTIONS: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Token { DropBang, Word(String), Number(String), Punct(char), Arrow }
+enum Token { DropBang, Transfer, CopyBang, Word(String), Number(String), Punct(char), Arrow }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Op { Add, Sub, Mul, Div }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,7 +15,7 @@ pub enum Expr {
     Neg(Box<Expr>), Binary(Op, Box<Expr>, Box<Expr>),
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LocalDecl { pub name: String, pub initializer: Expr, pub is_const: bool }
+pub struct LocalDecl { pub transfer: bool, pub name: String, pub initializer: Expr, pub is_const: bool }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionDecl {
     // (number of locals already initialized, local slot), in source order.
@@ -39,12 +39,15 @@ impl Parser {
             match bytes[i] {
                 b if b.is_ascii_alphabetic()||b==b'_' => {
                     i+=1; while i<bytes.len()&&(bytes[i].is_ascii_alphanumeric()||bytes[i]==b'_'){i+=1;}
-                    if &source[start..i]=="drop" && bytes.get(i)==Some(&b'!') {
+                    let word=&source[start..i];
+                    if matches!(word,"drop"|"take"|"move"|"copy") && bytes.get(i)==Some(&b'!') {
                         i+=1;
                         if !bytes.get(i).is_some_and(u8::is_ascii_whitespace) {
-                            return Err("E_MINI_PARSE: expected whitespace after drop!".into());
+                            return Err(format!("E_MINI_PARSE: expected whitespace after {word}!"));
                         }
-                        tokens.push(Token::DropBang);
+                        tokens.push(match word {
+                            "drop"=>Token::DropBang, "copy"=>Token::CopyBang, _=>Token::Transfer,
+                        });
                     } else { tokens.push(Token::Word(source[start..i].to_owned())); }
                 }
                 b if b.is_ascii_digit() => {
@@ -151,9 +154,20 @@ impl Parser {
         let name=match self.take()?{Token::Word(n)=>n,_=>return Err("E_MINI_PARSE: expected local name".into())};
         if self.locals.len()>=MAX_LOCALS||self.params.contains(&name)||self.locals.iter().any(|l|l.name==name){return Err(format!("E_MINI_PARSE: duplicate or excessive local {name}"));}
         self.expect_punct('=')?;
-        let initializer=self.parse_expr(0)?;
+        // This profile admits explicit transfers only as whole local initializers.
+        let transfer=self.peek()==Some(&Token::Transfer);
+        let initializer=if transfer || self.peek()==Some(&Token::CopyBang) {
+            self.at+=1;
+            let Token::Word(source)=self.take()? else {
+                return Err("E_MINI_PARSE: expected local name".into());
+            };
+            let Some(Expr::Local(slot))=self.resolve_name(&source) else {
+                return Err(format!("E_MINI_OWNERSHIP: expected an initialized local, got {source}"));
+            };
+            Expr::Local(slot)
+        } else { self.parse_expr(0)? };
         self.expect_punct(';')?;
-        self.locals.push(LocalDecl{name,initializer,is_const});Ok(())
+        self.locals.push(LocalDecl{transfer,name,initializer,is_const});Ok(())
     }
     fn resolve_name(&self,name:&str)->Option<Expr>{
         self.locals.iter().position(|l|l.name==name).map(Expr::Local)
