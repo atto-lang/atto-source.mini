@@ -6,7 +6,7 @@ const MAX_LOCALS: usize = 64;
 const MAX_FUNCTIONS: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Token { BorrowBang, DropBang, Transfer, CopyBang, Word(String), Number(String), Punct(char), Arrow }
+enum Token { EqEq, BorrowBang, DropBang, Transfer, CopyBang, Word(String), Number(String), Punct(char), Arrow }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Op { Add, Sub, Mul, Div }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -18,6 +18,7 @@ pub enum Expr {
 pub struct LocalDecl { pub write_to: Option<usize>, pub loan: Option<crate::ownership::AccessKind>, pub transfer: bool, pub name: String, pub initializer: Expr, pub is_const: bool }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionDecl {
+    pub guards: Vec<[Expr; 3]>,
     // (number of locals already initialized, local slot), in source order.
     pub drops: Vec<(usize, usize)>,
     pub name: String, pub params: Vec<String>, pub locals: Vec<LocalDecl>, pub result: Expr,
@@ -54,6 +55,7 @@ impl Parser {
                     i+=1; while i<bytes.len()&&(bytes[i].is_ascii_digit()||bytes[i]==b'_'){i+=1;}
                     tokens.push(Token::Number(source[start..i].to_owned()));
                 }
+                b'=' if bytes.get(i+1)==Some(&b'=') => {i+=2;tokens.push(Token::EqEq);}
                 b'-' if bytes.get(i+1)==Some(&b'>') => {i+=2;tokens.push(Token::Arrow);}
                 b'+'|b'-'|b'*'|b'/'|b'('|b')'|b'{'|b'}'|b';'|b':'|b','|b'='|b'.'|b'<'|b'>' => {
                     i+=1;tokens.push(Token::Punct(bytes[start] as char));
@@ -144,12 +146,39 @@ impl Parser {
                 };
                 drops.push((self.locals.len(),slot));
             }
-            self.expect_word("return")?;
-            let result=self.parse_expr(0)?;
-            self.expect_punct(';')?;self.expect_punct('}')?;
-            functions.push(FunctionDecl{drops,name,params:self.params.clone(),locals:self.locals.clone(),result});
+            let mut guards = Vec::new();
+            let result = loop {
+                if !matches!(self.peek(), Some(Token::Word(w)) if w == "if") {
+                    break self.return_value()?;
+                }
+                self.at += 1;
+                let left = self.parse_expr(0)?;
+                if self.peek() == Some(&Token::EqEq) {
+                    self.at += 1;
+                } else {
+                    self.expect_word("eq")?;
+                }
+                let right = self.parse_expr(0)?;
+                self.expect_word("then")?;
+                guards.push([left, right, self.return_value()?]);
+                if matches!(self.peek(), Some(Token::Word(w)) if w == "else") {
+                    self.at += 1;
+                    let fallback = self.return_value()?;
+                    self.expect_word("fi")?;
+                    break fallback;
+                }
+                self.expect_word("fi")?;
+            };
+            self.expect_punct('}')?;
+            functions.push(FunctionDecl{guards,drops,name,params:self.params.clone(),locals:self.locals.clone(),result});
         }
         Ok(functions)
+    }
+    fn return_value(&mut self) -> Result<Expr,String> {
+        self.expect_word("return")?;
+        let value = self.parse_expr(0)?;
+        self.expect_punct(';')?;
+        Ok(value)
     }
     // Each write consumes one bounded SSA slot with no source-visible name.
     fn parse_view_write(&mut self) -> Result<(), String> {
