@@ -223,7 +223,14 @@ fn run()->Result<(),String>{
  }
  let object=compile_source(&source,target)?;std::io::stdout().lock().write_all(&object).map_err(|e|e.to_string())
 }
-fn main(){if let Err(e)=run(){eprintln!("{e}");std::process::exit(1);}}
+mod machine_v1;
+
+fn main(){
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|a| a == "--machine-v1") {
+        std::process::exit(if machine_v1::run(&args) == std::process::ExitCode::SUCCESS { 0 } else { 1 });
+    }
+if let Err(e)=run(){eprintln!("{e}");std::process::exit(1);}}
 
 #[cfg(test)]mod pipeline_tests{
  use super::*;
