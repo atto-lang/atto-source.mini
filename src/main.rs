@@ -1,5 +1,7 @@
 //! Stage 4: multi-function scalar HIR -> verified MIR -> Cranelift AOT objects.
 #![forbid(unsafe_code)]
+#[cfg(feature="freestanding-c32")]
+mod c32;
 mod expr;mod hir;mod mir;
 pub mod ownership;
 
@@ -168,12 +170,21 @@ fn emit(program:&mir::Program, target:Option<&str>)->Result<Vec<u8>,String>{
  module.finish().emit().map_err(|e|e.to_string())
 }
 fn compile_source(source:&str,target:Option<&str>)->Result<Vec<u8>,String>{
- let ast=expr::parse_program(source)?;let typed=hir::lower(&ast)?;let middle=mir::lower(&typed)?;let reachable=mir::prune_unreachable(&middle)?;emit(&reachable,target)
+ emit(&verified_program(source)?,target)
+}
+fn verified_program(source:&str)->Result<mir::Program,String>{
+ let ast=expr::parse_program(source)?;
+ let typed=hir::lower(&ast)?;
+ mir::prune_unreachable(&mir::lower(&typed)?)
 }
 fn run()->Result<(),String>{
  let args:Vec<_>=std::env::args_os().skip(1).collect();
  if args.len()==1&&args[0]=="--version"{println!("atto-mini {} (stage 4 pure calls; uncertified)",env!("CARGO_PKG_VERSION"));return Ok(());}
+ #[cfg(feature="freestanding-c32")]
+ let export_c = args.len()==1 && args[0]=="emit-c32";
  let target = match args.as_slice() {
+  #[cfg(feature="freestanding-c32")]
+  [_] if export_c => None,
   [cmd] if cmd=="emit-object" => None,
   [cmd, option] if cmd=="emit-object" => Some(option.to_str()
       .and_then(|s|s.strip_prefix("--target=")).ok_or("E_MINI_TARGET: expected --target=TRIPLE")?),
@@ -181,6 +192,11 @@ fn run()->Result<(),String>{
  };
  let mut source=String::new();std::io::stdin().lock().take((LIMIT+1)as u64).read_to_string(&mut source).map_err(|e|e.to_string())?;
  if source.len()>LIMIT{return Err("E_MINI_STAGE4: source limit exceeded".into());}
+ #[cfg(feature="freestanding-c32")]
+ if export_c {
+  let code=c32::emit(&verified_program(&source)?);
+  return std::io::stdout().lock().write_all(code.as_bytes()).map_err(|e|e.to_string());
+ }
  let object=compile_source(&source,target)?;std::io::stdout().lock().write_all(&object).map_err(|e|e.to_string())
 }
 fn main(){if let Err(e)=run(){eprintln!("{e}");std::process::exit(1);}}
