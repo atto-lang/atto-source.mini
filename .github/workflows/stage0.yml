@@ -132,3 +132,11 @@ jobs:
           target/debug/atto-mini emit-c16 < "$RUNNER_TEMP/small.atto" > "$RUNNER_TEMP/small.c"
           if arm-none-eabi-gcc -ffreestanding -c "$RUNNER_TEMP/small.c" -o "$RUNNER_TEMP/bad.o" 2>"$RUNNER_TEMP/abi-error"; then exit 1; fi
           grep -F 'Mini ABI' "$RUNNER_TEMP/abi-error"
+      - name: Boot RV32 and RV64 Mini guests in machine mode
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y --no-install-recommends qemu-system-misc
+          cargo build --locked --features freestanding-c32,freestanding-rv64
+          "$RUNNER_TEMP/bare/bin/python" ci/test_virt.py
