@@ -109,6 +109,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi gcc-riscv64-unknown-elf qemu-system-arm
           cargo test --locked --features freestanding-c32
           cargo build --locked --features freestanding-c32
+          "$RUNNER_TEMP/bare/bin/python" ci/test_frame_bound.py
           "$RUNNER_TEMP/bare/bin/python" ci/test_c32.py
           for limit in flash stack; do
             if "$RUNNER_TEMP/bare/bin/python" ci/test_c32.py "--$limit" 1 2>"$RUNNER_TEMP/budget"; then
