@@ -66,6 +66,7 @@ fnc main(int n):int {
     Borrow<int> a=borrow! x;
     int first=copy! a;
     BorrowMut<int> b=borrow! mut x;
+    b.write(first+1);
     int second=copy! b;
     drop! x;
     return first+second;
@@ -75,9 +76,12 @@ fnc main(int n):int {
 Only a whole `copy!` initializer reads a view. Multiple shared loans may
 overlap. An exclusive loan requires a non-const owner and prevents even
 direct reads through the last use. Neither kind can escape, transfer,
-reborrow or own cleanup. The verified view lowers to an SSA value because
-this subset admits no writes. Writes through views, control flow joins
-and executable resource destructors remain unimplemented.
+reborrow or own cleanup. The proposed Mini spelling `b.write(expr);` updates
+the owner through a live exclusive view. Each write uses one of the 64
+local slots. Evaluation completes before the update. Earlier copies keep
+their values, and an error stops execution even if a later write would
+overwrite the result. Control flow joins and resource destructors remain
+unimplemented.
 
 ### Freestanding 16-bit pointer export
 

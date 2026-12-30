@@ -11,6 +11,35 @@ pub struct Function{pub name:String,pub parameter_count:usize,pub local_count:us
 #[derive(Debug,Clone,PartialEq,Eq)]
 pub struct Program{pub functions:Vec<Function>,pub entry:usize,pub max_call_depth:usize}
 
+// Resolve loads before folding. Only the owner and its unique current
+// view advance at a write. Earlier copies keep their original SSA slots.
+fn resolve_versions(code: &mut [Instruction], locals: &[hir::Local]) -> Result<(), String> {
+    let mut latest: Vec<usize> = (0..locals.len()).collect();
+    for ins in code {
+        match ins {
+            Instruction::LoadLocal(slot) => {
+                *slot = *latest.get(*slot).ok_or("E_MINI_MIR: invalid read")?;
+            }
+            Instruction::StoreLocal(slot) => {
+                let Some(view) = locals[*slot].write_to else { continue };
+                let Some(alias) = locals[..*slot].get(view) else {
+                    return Err("E_MINI_MIR: invalid write target".into());
+                };
+                let ExprKind::Local(owner) = alias.initializer.kind else {
+                    return Err("E_MINI_MIR: missing loan origin".into());
+                };
+                if owner >= view || alias.loan != Some(crate::ownership::AccessKind::Mutable) {
+                    return Err("E_MINI_MIR: invalid exclusive loan".into());
+                }
+                latest[owner] = *slot;
+                latest[view] = *slot;
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 pub fn lower(hir:&hir::Program)->Result<Program,String>{
  let arities:Vec<usize>=hir.functions.iter().map(|f|f.parameter_names.len()).collect();
  let mut functions=Vec::with_capacity(hir.functions.len());
@@ -19,6 +48,7 @@ pub fn lower(hir:&hir::Program)->Result<Program,String>{
   let mut code=Vec::new();
   for (i,local) in f.locals.iter().enumerate(){emit_expr(&local.initializer,f.parameter_names.len(),i,&mut code)?;code.push(Instruction::StoreLocal(i));}
   emit_expr(&f.result,f.parameter_names.len(),f.locals.len(),&mut code)?;
+  resolve_versions(&mut code, &f.locals)?;
   let code=fold_constants(&code,f.locals.len())?;
   let call_count=code.iter().filter(|ins|matches!(ins,Instruction::Call{..})).count();
   if call_count>MAX_CALLS_PER_FUNCTION{return Err("E_MINI_MIR: call-site budget exceeded".into());}
@@ -157,6 +187,17 @@ pub fn verify_stack(code:&[Instruction],params:usize,locals:usize,arities:&[usiz
 
 #[cfg(test)]mod tests{
  use super::*;use crate::{expr,hir};
+ #[test]
+ fn writes_advance_owner_and_view_but_preserve_old_copies() {
+    let ast = expr::parse_program("fnc main():int{
+        int x=2; BorrowMut<int> v=borrow! mut x;
+        int before=copy! v; v.write(before+3); int mid=copy! v;
+        v.write(mid*2); Borrow<int> r=borrow! x; int after=copy! r;
+        int moved=take! x; return before+mid+after+moved;
+    }").unwrap();
+    let m = lower(&hir::lower(&ast).unwrap()).unwrap();
+    assert_eq!(m.functions[0].instructions.last(), Some(&Instruction::ConstI64(27)));
+ }
  #[test]fn emits_static_calls_and_validates_call_arity(){
   let ast=expr::parse_program("pub fnc inc(x:int):int{return x+1;} pub fnc main():int{return inc(41);}").unwrap();
   let h=hir::lower(&ast).unwrap();let m=lower(&h).unwrap();

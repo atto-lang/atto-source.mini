@@ -15,7 +15,7 @@ pub enum Expr {
     Neg(Box<Expr>), Binary(Op, Box<Expr>, Box<Expr>),
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LocalDecl { pub loan: Option<crate::ownership::AccessKind>, pub transfer: bool, pub name: String, pub initializer: Expr, pub is_const: bool }
+pub struct LocalDecl { pub write_to: Option<usize>, pub loan: Option<crate::ownership::AccessKind>, pub transfer: bool, pub name: String, pub initializer: Expr, pub is_const: bool }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionDecl {
     // (number of locals already initialized, local slot), in source order.
@@ -128,6 +128,10 @@ impl Parser {
             self.expect_punct('{')?;
             let mut drops=Vec::new();
             loop {
+                if matches!(self.tokens.get(self.at+1), Some(Token::Punct('.'))) {
+                    self.parse_view_write()?;
+                    continue;
+                }
                 if self.starts_local_decl(){self.parse_local_decl()?;continue;}
                 if self.peek()!=Some(&Token::DropBang){break;}
                 self.at+=1;
@@ -146,6 +150,29 @@ impl Parser {
             functions.push(FunctionDecl{drops,name,params:self.params.clone(),locals:self.locals.clone(),result});
         }
         Ok(functions)
+    }
+    // Each write consumes one bounded SSA slot with no source-visible name.
+    fn parse_view_write(&mut self) -> Result<(), String> {
+        let Token::Word(name) = self.take()? else {
+            return Err("E_MINI_PARSE: expected view".into());
+        };
+        let Some(Expr::Local(slot)) = self.resolve_name(&name) else {
+            return Err("E_MINI_OWNERSHIP: expected local view".into());
+        };
+        self.expect_punct('.')?;
+        self.expect_word("write")?;
+        self.expect_punct('(')?;
+        let initializer = self.parse_expr(0)?;
+        self.expect_punct(')')?;
+        self.expect_punct(';')?;
+        if self.locals.len() >= MAX_LOCALS {
+            return Err("E_MINI_PARSE: excessive local versions".into());
+        }
+        self.locals.push(LocalDecl {
+            name: format!("$write{}", self.locals.len()), write_to: Some(slot),
+            loan: None, transfer: false, initializer, is_const: true,
+        });
+        Ok(())
     }
     fn starts_local_decl(&self)->bool{matches!(self.peek(),Some(Token::Word(w)) if matches!(w.as_str(),"int"|"const"|"Borrow"|"BorrowMut"))}
     fn parse_local_decl(&mut self)->Result<(),String>{
@@ -189,7 +216,7 @@ impl Parser {
             Expr::Local(slot)
         } else { self.parse_expr(0)? };
         self.expect_punct(';')?;
-        self.locals.push(LocalDecl{loan,transfer,name,initializer,is_const});Ok(())
+        self.locals.push(LocalDecl{write_to:None,loan,transfer,name,initializer,is_const});Ok(())
     }
     fn resolve_name(&self,name:&str)->Option<Expr>{
         self.locals.iter().position(|l|l.name==name).map(Expr::Local)
