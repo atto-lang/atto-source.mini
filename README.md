@@ -222,3 +222,18 @@ This repository does not pin any shared unit yet. When it starts shipping librar
 For the lock format and commands, see
 [shared core, alloc and std source](https://github.com/atto-lang/atto-common-source/blob/main/docs/SHARED_STDLIB.md).
 <!-- shared-stdlib:end -->
+
+### RISC-V machine-mode startup
+
+Build with `cargo build --locked --features freestanding-c32,freestanding-rv64`.
+Run `python3 ci/test_virt.py` on Linux with bare-metal RISC-V GCC, pyelftools
+and QEMU system RV32 and RV64. The test boots raw images on a single
+`virt` hart. RV32 uses the C32 pointer ABI. RV64 uses the Cranelift ELF
+and LP64D calling convention. Neither guest needs a firmware runtime.
+
+The startup in `runtime/virt` sets the global and stack pointers, installs
+a direct trap vector, copies data and clears BSS. Interrupts remain masked.
+Only a machine-mode ECALL resumes. The test checks illegal instructions
+and damaged initializers in separate boots. The model reserves 16 KiB
+for the image and 8 KiB for RAM including 2 KiB for the stack. The stack
+reservation is a linker constraint, not a worst-case depth guarantee.
