@@ -53,7 +53,11 @@ jobs:
       - name: Execute linked native guests and negative cases
         run: bash ci/test_stage0.sh
       - name: Verify canonical library layers and platform import guests
-        run: python3 ci/check_library_guests.py
+        run: |
+          set -euo pipefail
+          tool=(--locked --manifest-path ci/library-check/Cargo.toml --target-dir target/library-check)
+          cargo test "${tool[@]}"
+          cargo run "${tool[@]}"
       - name: Compare linked Mini and Rust WebAssembly return values
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"
