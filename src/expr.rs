@@ -6,7 +6,7 @@ const MAX_LOCALS: usize = 64;
 const MAX_FUNCTIONS: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Token { Selector(String), EqEq, BorrowBang, DropBang, Transfer, CopyBang, Word(String), Number(String), Punct(char), Arrow }
+pub(crate) enum Token { Selector(String), EqEq, BorrowBang, DropBang, Transfer, CopyBang, Word(String), Number(String), Punct(char), Arrow }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Compare { Eq, Lt, Gt }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,7 +147,7 @@ impl Parser {
             Some(("core","identity")) if export=="identity" => {}
             _ => return Err("E_MINI_IMPORT: unregistered library unit or export".into()),
         }
-        if matches!(binding.as_str(),"return"|"if"|"else"|"fi"|"then"|"int"|"const"|"fnc"|"import"|"as"|"from"|"pub"|"namespace"|"module"|"ns"|"main") {
+        if reserved(&binding) {
             return Err("E_MINI_IMPORT: invalid binding".into());
         }
         self.import=Some((binding,namespace));
@@ -445,7 +445,34 @@ fn parse_magnitude(s:&str)->Result<u64,String>{
     s.replace('_',"").parse::<u64>().map_err(|_|"E_MINI_PARSE: integer literal out of range".into())
 }
 fn parse_positive(s:&str)->Result<i64,String>{i64::try_from(parse_magnitude(s)?).map_err(|_|"E_MINI_PARSE: positive integer out of range".into())}
-pub fn parse_program(source:&str)->Result<Program,String>{Parser::new(source)?.parse_program()}
+/// Turns the members of file-local modules into plain functions.
+fn flatten_modules(tokens: Vec<Token>) -> Result<Vec<Token>, String> {
+    use crate::module_names::{flatten, Piece};
+    let pieces: Vec<_> = tokens.iter().map(|token| match token {
+        Token::Word(word) => Piece::Word(word),
+        Token::Punct(value) => Piece::Punct(*value as u8),
+        _ => Piece::Other,
+    }).collect();
+    let edits = flatten(&pieces, reserved).map_err(|code| format!("{code}: invalid module or module call"))?;
+    let mut out = Vec::with_capacity(tokens.len());
+    let mut kept = 0;
+    for edit in edits {
+        out.extend_from_slice(&tokens[kept..edit.tokens.start]);
+        out.extend(edit.name.map(Token::Word));
+        kept = edit.tokens.end;
+    }
+    out.extend_from_slice(&tokens[kept..]);
+    Ok(out)
+}
+/// Words that cannot name a module or an imported binding.
+fn reserved(name: &str) -> bool {
+    matches!(name,"return"|"if"|"else"|"fi"|"then"|"int"|"const"|"fnc"|"import"|"as"|"from"|"pub"|"namespace"|"module"|"ns"|"main")
+}
+pub fn parse_program(source:&str)->Result<Program,String>{
+    let mut parser=Parser::new(source)?;
+    parser.tokens=flatten_modules(parser.tokens)?;
+    parser.parse_program()
+}
 
 #[cfg(test)]
 mod tests{
@@ -508,6 +535,97 @@ mod import_tests {
             "import fnc identity from 'core/../identity'; fnc main():int{^ 1;}",
         ] {
             assert!(parse_program(bad).is_err(),"{bad}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod module_tests {
+    use super::*;
+
+    /// The interpreted result, through the typed call graph.
+    fn run(source: &str) -> i64 {
+        use crate::hir::{BinaryOp, Expr, ExprKind, Program};
+        fn eval(p: &Program, e: &Expr, args: &[i64]) -> i64 {
+            match &e.kind {
+                ExprKind::Literal(n) => *n,
+                ExprKind::Parameter(i) => args[*i],
+                ExprKind::Call(f, xs) => {
+                    let xs: Vec<_> = xs.iter().map(|x| eval(p, x, args)).collect();
+                    eval(p, &p.functions[*f].result, &xs)
+                }
+                ExprKind::Neg(x) => -eval(p, x, args),
+                ExprKind::Binary(op, a, b) => {
+                    let (a, b) = (eval(p, a, args), eval(p, b, args));
+                    match op { BinaryOp::Add => a + b, BinaryOp::Sub => a - b, BinaryOp::Mul => a * b, BinaryOp::Div => a / b }
+                }
+                ExprKind::Local(_) => unreachable!("these programs have no locals"),
+            }
+        }
+        let program = parse_program(source).and_then(|ast| crate::hir::lower(&ast)).unwrap_or_else(|e| panic!("{source}: {e}"));
+        eval(&program, &program.functions[program.entry].result, &[])
+    }
+    fn rejected(source: &str, code: &str) {
+        let error = parse_program(source).unwrap_err();
+        assert!(error.starts_with(code), "{source}: {error}");
+    }
+
+    #[test]
+    fn both_body_forms_run_for_plain_and_dotted_names() {
+        for name in ["foo", "foo.bar", "foo.bar.baz", "a.b.c.d.e.f.g.h"] {
+            for (open, close) in [("as", "end"), ("{", "}")] {
+                for define in ["define module", "define pub module"] {
+                    assert_eq!(run(&format!("{define} {name} {open}
+                        fnc one(): int {{ return 1; }}
+                        pub fnc next(int n): int {{ return n + one() + {name}.one(); }}
+                        {close} pub fnc main(): int {{ return {name}.next(40); }}")), 42);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_dotted_name_is_one_flat_name() {
+        assert_eq!(run("define module foo { pub fnc f(): int { return 1; } }
+            define module foo.bar { pub fnc f(): int { return 10; } pub fnc baz(): int { return 100; } }
+            pub fnc main(): int { return foo.f() + foo.bar.f() + foo.bar.baz() + foo.bar.baz.f() + foo_bar.f(); }
+            define module foo.bar.baz as pub fnc f(): int { return 1000; } end
+            define module foo_bar { pub fnc f(): int { return 10000; } }"), 11111);
+    }
+
+    #[test]
+    fn modules_work_next_to_the_registered_import() {
+        assert_eq!(run("import ns identity as id from core.identity;
+            define module a.b { fnc identity(int x): int { return x + 1; } pub fnc f(int x): int { return a.b.identity(id.identity(x)); } }
+            pub fnc main(): int { return a.b.f(41); }"), 42);
+    }
+
+    #[test]
+    fn a_path_and_a_local_with_the_same_first_name_are_ambiguous() {
+        let module = "define module foo.bar { pub fnc f(): int { return 42; } }";
+        for body in ["fnc g(int foo): int { return foo.bar.f(); } fnc main(): int { return g(1); }",
+                     "fnc main(): int { int foo = 1; return foo.bar.f() + foo; }"] {
+            rejected(&format!("{module} {body}"), "E_MODULE_PATH_AMBIGUOUS");
+        }
+        assert_eq!(run(&format!("{module} fnc g(int foo): int {{ return foo; }} fnc main(): int {{ return foo.bar.f() + g(0); }}")), 42);
+    }
+
+    #[test]
+    fn malformed_modules_and_private_calls_are_rejected() {
+        let (f, main) = ("pub fnc f(): int { return 1; }", "pub fnc main(): int { return 42; }");
+        for (source, code) in [
+            (format!("define module a.b.c.d.e.f.g.h.i {{ {f} }} {main}"), "E_SOURCE_LIMIT"),
+            (format!("define module a.b {{ {f} }} define module a.b as end {main}"), "E_DUPLICATE"),
+            (format!("define module a.b {{ {f} {f} }} {main}"), "E_DUPLICATE"),
+            (format!("define module a.b as {f} }} {main}"), "E_SYNTAX"),
+            (format!("define module a.b {{ {f} end {main}"), "E_SYNTAX"),
+            (format!("define module a.b as {{ {f} }} end {main}"), "E_SYNTAX"),
+            (format!("define module a. {{ {f} }} {main}"), "E_SYNTAX"),
+            (format!("define module a.if {{ {f} }} {main}"), "E_RESERVED"),
+            ("define module a.b { fnc f(): int { return 1; } } fnc main(): int { return a.b.f(); }".into(), "E_PRIVATE"),
+            (format!("define module a.b {{ {f} }} fnc main(): int {{ return a.b.g(); }}"), "E_UNBOUND"),
+        ] {
+            rejected(&source, code);
         }
     }
 }
