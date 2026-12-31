@@ -72,8 +72,14 @@ pub fn catalog(layers: &str, modules: &str) -> Result<Catalog, String> {
         if layer == "core" && capabilities != ["pure"] {
             return Err(format!("{path}: core must be pure"));
         }
-        if layer == "alloc" && !capabilities.iter().any(|name| name == "allocator") {
-            return Err(format!("{path}: alloc needs the allocator capability"));
+        // Some alloc units only compute with sizes and limits; those are pure too.
+        if layer == "alloc"
+            && capabilities != ["pure"]
+            && !capabilities.iter().any(|name| name == "allocator")
+        {
+            return Err(format!(
+                "{path}: alloc must be pure or declare the allocator capability"
+            ));
         }
         let unit = Unit {
             layer: layer.to_owned(),
@@ -257,6 +263,22 @@ mod tests {
             "general",
         );
         assert!(check(&[missing]).unwrap_err().contains("imports unknown"));
+    }
+    #[test]
+    fn capabilities_match_the_layer() {
+        let (layers, modules) = files(&[CORE, ("stdlib/alloc/v.atto", "alloc", &[], "general")]);
+        let with = |from: &str, to: &str| catalog(&layers.replace(from, to), &modules).err();
+        assert_eq!(with("allocator", "pure"), None);
+        assert!(
+            with("allocator", "files")
+                .unwrap()
+                .contains("alloc must be pure")
+        );
+        assert!(
+            with("pure", "allocator")
+                .unwrap()
+                .contains("core must be pure")
+        );
     }
     #[test]
     fn a_lower_layer_may_not_import_a_higher_one() {
