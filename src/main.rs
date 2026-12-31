@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 #[cfg(any(feature="freestanding-c32",feature="freestanding-c16"))]
 mod c32;
-mod expr;mod hir;mod mir;
+mod expr;mod hir;mod mir;mod module_names;
 pub mod ownership;
 
 use cranelift_codegen::ir::condcodes::IntCC;
