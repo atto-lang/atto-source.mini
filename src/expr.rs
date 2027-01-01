@@ -643,6 +643,9 @@ mod module_tests {
             (format!("define module a.b as {{ {f} }} end {main}"), "E_SYNTAX"),
             (format!("define module a. {{ {f} }} {main}"), "E_SYNTAX"),
             (format!("define module a.if {{ {f} }} {main}"), "E_RESERVED"),
+            (format!("define module class {{ {f} }} {main}"), "E_RESERVED"),
+            (format!("define module match.a {{ {f} }} {main}"), "E_RESERVED"),
+            (format!("define module a.unless {{ {f} }} {main}"), "E_RESERVED"),
             ("define module a.b { fnc f(): int { return 1; } } fnc main(): int { return a.b.f(); }".into(), "E_PRIVATE"),
             (format!("define module a.b {{ {f} }} fnc main(): int {{ return a.b.g(); }}"), "E_UNBOUND"),
         ] {
