@@ -30,6 +30,12 @@ Current compiler milestone: a restricted Linux x86_64 and AArch64 Cranelift AOT 
 
 Record compiler/source/fixture SHA, toolchain, target, artifact hash, executed guest results, linkage and memory evidence. Zero-step CI is NOT_EXECUTED. Distinguish no tracing collector from no allocations; prove deterministic cleanup, bounded failure and no managed dependency before claiming process zero-GC. Measure compressed distribution, cold compile, cold startup, RSS, binary size and throughput separately.
 
+### Primitive type names
+
+`int`, `i64` and `int64` name the same signed 64-bit type. Mini has no other
+width yet: names such as `int32`, `uint64` and `boolean` are rejected with
+`E_MINI_TYPE`. None of these names can be used for a function or a variable.
+
 ### Scalar local transfers
 
 A plain scalar initializer and `copy! x` both preserve the source. Explicit
