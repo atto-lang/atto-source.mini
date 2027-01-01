@@ -329,9 +329,10 @@ impl Parser {
         });
         Ok(())
     }
-    fn starts_local_decl(&self)->bool{matches!(self.peek(),Some(Token::Word(w)) if matches!(w.as_str(),"int"|"const"|"Borrow"|"BorrowMut"))}
+    fn starts_local_decl(&self)->bool{matches!(self.peek(),Some(Token::Word(w)) if matches!(w.as_str(),"int"|"const"|"val"|"Borrow"|"BorrowMut"))}
     fn parse_local_decl(&mut self)->Result<(),String>{
-        let is_const=if matches!(self.peek(),Some(Token::Word(w)) if w=="const"){self.at+=1;true}else{false};
+        // val and const both name a value that is never assigned again.
+        let is_const=if matches!(self.peek(),Some(Token::Word(w)) if w=="const"||w=="val"){self.at+=1;true}else{false};
         use crate::ownership::AccessKind;
         let loan = match self.peek() {
             Some(Token::Word(w)) if w == "Borrow" => Some(AccessKind::Shared),

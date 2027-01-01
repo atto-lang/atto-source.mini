@@ -196,7 +196,10 @@ fn verified_program(source:&str)->Result<mir::Program,String>{
  mir::prune_unreachable(&mir::lower(&typed)?)
 }
 fn run()->Result<(),String>{
- let args:Vec<_>=std::env::args_os().skip(1).collect();
+ let mut args:Vec<_>=std::env::args_os().skip(1).collect();
+ // Check portable static select arms, then compile the lowered scalar program.
+ let select_arms=args.first().is_some_and(|a|a=="--select-arms-v1");
+ if select_arms{args.remove(0);}
  if args.len()==1&&args[0]=="--version"{println!("atto-mini {} (stage 4 pure calls; uncertified)",env!("CARGO_PKG_VERSION"));return Ok(());}
  #[cfg(any(feature="freestanding-c32",feature="freestanding-c16"))]
  let export_c = match args.as_slice() {
@@ -212,10 +215,11 @@ fn run()->Result<(),String>{
   [cmd] if cmd=="emit-object" => None,
   [cmd, option] if cmd=="emit-object" => Some(option.to_str()
       .and_then(|s|s.strip_prefix("--target=")).ok_or("E_MINI_TARGET: expected --target=TRIPLE")?),
-  _ => return Err("usage: atto-mini emit-object [--target=TRIPLE] < source.atto > guest.o".into()),
+  _ => return Err("usage: atto-mini [--select-arms-v1] emit-object [--target=TRIPLE] < source.atto > guest.o".into()),
  };
  let mut source=String::new();std::io::stdin().lock().take((LIMIT+1)as u64).read_to_string(&mut source).map_err(|e|e.to_string())?;
  if source.len()>LIMIT{return Err("E_MINI_STAGE4: source limit exceeded".into());}
+ if select_arms{source=select_arms_v1::lower(&source)?;}
  #[cfg(any(feature="freestanding-c32",feature="freestanding-c16"))]
  if let Some(bytes)=export_c {
   let code=c32::emit(&verified_program(&source)?,bytes);
@@ -224,6 +228,7 @@ fn run()->Result<(),String>{
  let object=compile_source(&source,target)?;std::io::stdout().lock().write_all(&object).map_err(|e|e.to_string())
 }
 mod machine_v1;
+mod select_arms_v1;
 
 fn main(){
     let args: Vec<_> = std::env::args_os().skip(1).collect();
