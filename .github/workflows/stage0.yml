@@ -52,6 +52,8 @@ jobs:
           cargo build --locked --release
       - name: Execute linked native guests and negative cases
         run: bash ci/test_stage0.sh
+      - name: Run the shared select-arms corpus through native objects
+        run: node tests/select_arms_v1/check-corpus.mjs bash tests/select_arms_v1/run.sh
       - name: Verify canonical library layers and platform import guests
         run: |
           set -euo pipefail
