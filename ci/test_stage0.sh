@@ -213,6 +213,20 @@ grep -q '^E_MINI_TARGET' "$tmp/bare.err"
 
 printf '%s\n' 'fnc main():int{int x=21;int a=copy! x;int b=take! x;int c=move! b;return a+c;}' > "$tmp/transfer.atto"
 run_contract_case "$tmp/transfer.atto" 42
+
+# int, i64 and int64 are one type: each spelling emits the same object.
+for name in int i64 int64; do
+  printf 'fnc f(%s a, b: %s): %s { return a + b; }\npub fnc main(): %s { %s x = 40; const %s y = 2; return f(x, y); }\n' \
+    "$name" "$name" "$name" "$name" "$name" "$name" > "$tmp/width-$name.atto"
+  "$compiler" emit-object < "$tmp/width-$name.atto" > "$tmp/width-$name.o"
+  cmp "$tmp/width-int.o" "$tmp/width-$name.o"
+  run_contract_case "$tmp/width-$name.atto" 42
+done
+for name in int32 uint64 boolean; do
+  if printf 'pub fnc main(): %s { return 1; }\n' "$name" | "$compiler" emit-object > "$tmp/width.o" 2> "$tmp/width.err"; then exit 1; fi
+  test ! -s "$tmp/width.o"
+  grep -qx ".*E_MINI_TYPE: unsupported primitive type $name" "$tmp/width.err"
+done
 for invalid in 'return x;' 'drop! x;return y;' 'int z=move! x;return z;'; do
   if "$compiler" emit-object <<< "fnc main():int{int x=1;int y=take! x;$invalid}" > "$tmp/move.o" 2> "$tmp/move.err"; then exit 1; fi
   test ! -s "$tmp/move.o"

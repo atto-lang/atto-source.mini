@@ -76,7 +76,11 @@ impl Parser {
                         tokens.push(match word {
                             "borrow"=>Token::BorrowBang, "drop"=>Token::DropBang, "copy"=>Token::CopyBang, _=>Token::Transfer,
                         });
-                    } else { tokens.push(Token::Word(source[start..i].to_owned())); }
+                    } else {
+                        // A name after a dot is never a type and keeps its spelling.
+                        let qualified=tokens.last()==Some(&Token::Punct('.'));
+                        tokens.push(Token::Word(if !qualified && matches!(word,"i64"|"int64") {"int"} else {word}.to_owned()));
+                    }
                 }
                 b if b.is_ascii_digit() => {
                     i+=1; while i<bytes.len()&&(bytes[i].is_ascii_digit()||bytes[i]==b'_'){i+=1;}
@@ -101,12 +105,23 @@ impl Parser {
     fn expect_word(&mut self,w:&str)->Result<(),String>{
         match self.take()?{Token::Word(x) if x==w=>Ok(()),_=>Err(format!("E_MINI_PARSE: expected word {w}"))}
     }
+    /// The one value type of this profile. Other widths are refused by name.
+    fn expect_int(&mut self)->Result<(),String>{
+        match self.take()?{
+            Token::Word(x) if x=="int"=>Ok(()),
+            Token::Word(x) if primitive(&x)=>Err(format!("E_MINI_TYPE: unsupported primitive type {x}")),
+            _=>Err("E_MINI_PARSE: expected word int".into()),
+        }
+    }
     fn expect_punct(&mut self,p:char)->Result<(),String>{
         match self.take()?{Token::Punct(x) if x==p=>Ok(()),_=>Err(format!("E_MINI_PARSE: expected punctuation {p}"))}
     }
     fn check_binding(&self, name: &str) -> Result<(),String> {
         if self.import.as_ref().is_some_and(|(binding,_)| binding==name) {
             return Err("E_MINI_IMPORT: imported binding collision".into());
+        }
+        if primitive(name) {
+            return Err(format!("E_MINI_PARSE: reserved primitive type name {name}"));
         }
         Ok(())
     }
@@ -182,8 +197,8 @@ impl Parser {
             if !matches!(self.peek(),Some(Token::Punct(')'))){
                 loop{
                     let first=match self.take()?{Token::Word(n)=>n,_=>return Err("E_MINI_PARSE: expected parameter or type".into())};
-                    let param=if first=="int"{match self.take()?{Token::Word(n)=>n,_=>return Err("E_MINI_PARSE: expected parameter name".into())}}
-                    else{self.expect_punct(':')?;self.expect_word("int")?;first};
+                    let param=if primitive(&first){self.at-=1;self.expect_int()?;match self.take()?{Token::Word(n)=>n,_=>return Err("E_MINI_PARSE: expected parameter name".into())}}
+                    else{self.expect_punct(':')?;self.expect_int()?;first};
                     self.check_binding(&param)?;
                     if self.params.len()>=MAX_PARAMS||self.params.contains(&param){return Err("E_MINI_PARSE: duplicate or excessive parameters".into());}
                     self.params.push(param);
@@ -191,7 +206,7 @@ impl Parser {
                 }
             }
             self.expect_punct(')')?;
-            match self.take()?{Token::Arrow=>self.expect_word("int")?,Token::Punct(':')=>self.expect_word("int")?,_=>return Err("E_MINI_PARSE: expected return type".into())}
+            match self.take()?{Token::Arrow=>self.expect_int()?,Token::Punct(':')=>self.expect_int()?,_=>return Err("E_MINI_PARSE: expected return type".into())}
             self.expect_punct('{')?;
             let mut drops=Vec::new();
             loop {
@@ -329,7 +344,7 @@ impl Parser {
         });
         Ok(())
     }
-    fn starts_local_decl(&self)->bool{matches!(self.peek(),Some(Token::Word(w)) if matches!(w.as_str(),"int"|"const"|"val"|"Borrow"|"BorrowMut"))}
+    fn starts_local_decl(&self)->bool{matches!(self.peek(),Some(Token::Word(w)) if primitive(w)||matches!(w.as_str(),"const"|"val"|"Borrow"|"BorrowMut"))}
     fn parse_local_decl(&mut self)->Result<(),String>{
         // val and const both name a value that is never assigned again.
         let is_const=if matches!(self.peek(),Some(Token::Word(w)) if w=="const"||w=="val"){self.at+=1;true}else{false};
@@ -342,10 +357,10 @@ impl Parser {
         if loan.is_some() {
             self.at += 1;
             self.expect_punct('<')?;
-            self.expect_word("int")?;
+            self.expect_int()?;
             self.expect_punct('>')?;
         } else {
-            self.expect_word("int")?;
+            self.expect_int()?;
         }
         let name=match self.take()?{Token::Word(n)=>n,_=>return Err("E_MINI_PARSE: expected local name".into())};
         self.check_binding(&name)?;
@@ -465,9 +480,15 @@ fn flatten_modules(tokens: Vec<Token>) -> Result<Vec<Token>, String> {
     out.extend_from_slice(&tokens[kept..]);
     Ok(out)
 }
+/// Primitive type names that resolve without an import (atto-spec
+/// automatic-prelude-v1). `i64` and `int64` are already `int` here.
+fn primitive(name: &str) -> bool {
+    matches!(name,"int"|"i64"|"int64"|"i8"|"int8"|"i16"|"int16"|"i32"|"int32"|"uint"|"u64"|"uint64"
+        |"u8"|"uint8"|"u16"|"uint16"|"u32"|"uint32"|"bool"|"boolean")
+}
 /// Words that cannot name a module or an imported binding.
 fn reserved(name: &str) -> bool {
-    matches!(name,"return"|"if"|"else"|"fi"|"then"|"int"|"const"|"fnc"|"import"|"as"|"from"|"pub"|"namespace"|"module"|"ns"|"main")
+    primitive(name) || matches!(name,"return"|"if"|"else"|"fi"|"then"|"const"|"fnc"|"import"|"as"|"from"|"pub"|"namespace"|"module"|"ns"|"main")
 }
 pub fn parse_program(source:&str)->Result<Program,String>{
     let mut parser=Parser::new(source)?;
@@ -623,10 +644,71 @@ mod module_tests {
             (format!("define module a.b as {{ {f} }} end {main}"), "E_SYNTAX"),
             (format!("define module a. {{ {f} }} {main}"), "E_SYNTAX"),
             (format!("define module a.if {{ {f} }} {main}"), "E_RESERVED"),
+            (format!("define module class {{ {f} }} {main}"), "E_RESERVED"),
+            (format!("define module match.a {{ {f} }} {main}"), "E_RESERVED"),
+            (format!("define module a.unless {{ {f} }} {main}"), "E_RESERVED"),
             ("define module a.b { fnc f(): int { return 1; } } fnc main(): int { return a.b.f(); }".into(), "E_PRIVATE"),
             (format!("define module a.b {{ {f} }} fnc main(): int {{ return a.b.g(); }}"), "E_UNBOUND"),
         ] {
             rejected(&source, code);
+        }
+    }
+}
+
+#[cfg(test)]
+mod primitive_name_tests {
+    use super::*;
+
+    #[test]
+    fn int_i64_and_int64_are_one_type() {
+        let template = "fnc f(@ a, b: @): @ { return a + b; } pub fnc main() -> @ {
+            @ x = 40; const @ y = 2; Borrow<@> v = borrow! x; @ z = copy! v; return f(z, y); }";
+        let want = parse_program(&template.replace('@', "int")).unwrap();
+        for name in ["i64", "int64"] {
+            assert_eq!(parse_program(&template.replace('@', name)).unwrap(), want, "{name}");
+        }
+        let mixed = "fnc f(i64 a, b: int64): int { return a + b; } pub fnc main() -> int64 {
+            int x = 40; const i64 y = 2; Borrow<int64> v = borrow! x; i64 z = copy! v; return f(z, y); }";
+        assert_eq!(parse_program(mixed).unwrap(), want);
+    }
+
+    #[test]
+    fn other_widths_are_refused_by_name() {
+        for name in ["i8", "int8", "i16", "int16", "i32", "int32", "u8", "uint8", "u16", "uint16",
+                     "u32", "uint32", "u64", "uint", "uint64", "bool", "boolean"] {
+            for template in [
+                "pub fnc main(): @ { return 1; }",
+                "pub fnc main(@ x): int { return 1; }",
+                "pub fnc main(x: @): int { return 1; }",
+                "pub fnc main(): int { @ x = 1; return x; }",
+                "pub fnc main(): int { const @ x = 1; return x; }",
+                "pub fnc main(): int { int y = 1; Borrow<@> x = borrow! y; return y; }",
+                "pub fnc main(): int { if 1 eq 1 then @ x = 1; ^ x; fi ^ 2; }",
+            ] {
+                let source = template.replace('@', name);
+                assert_eq!(parse_program(&source).unwrap_err(), format!("E_MINI_TYPE: unsupported primitive type {name}"), "{source}");
+            }
+        }
+        // Case matters, and primitives take no type arguments.
+        for name in ["Int64", "INT", "int64<int>"] {
+            assert!(parse_program(&format!("pub fnc main(): {name} {{ return 1; }}")).is_err(), "{name}");
+        }
+    }
+
+    #[test]
+    fn primitive_names_cannot_be_bound() {
+        for name in ["int", "i64", "int64", "i32", "int32", "u8", "uint", "bool", "boolean"] {
+            for template in [
+                "fnc @(): int { return 1; } pub fnc main(): int { return 2; }",
+                "pub fnc main(int @): int { return 1; }",
+                "pub fnc main(@: int): int { return 1; }",
+                "pub fnc main(): int { int @ = 1; return 1; }",
+                "import fnc identity as @ from core.identity; pub fnc main(): int { return 1; }",
+                "define module @ { pub fnc f(): int { return 1; } } pub fnc main(): int { return 1; }",
+            ] {
+                let source = template.replace('@', name);
+                assert!(parse_program(&source).is_err(), "{source}");
+            }
         }
     }
 }

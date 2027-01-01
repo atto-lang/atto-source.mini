@@ -106,37 +106,6 @@ pub fn run<S: AsRef<OsStr>>(args: &[S]) -> ExitCode {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn bounded_stack() {
-        let prefix = "atto.scalar.projection.v1 ";
-        for bad in [
-            "0 p0",
-            "5 p0",
-            "1 p1",
-            "1 p0 z0",
-            "1 p0 p0",
-            "1 q0",
-            "1 p0;",
-            "1 p0\np0",
-            "2 p0 p1 z2",
-        ] {
-            assert!(parse(format!("{prefix}{bad}\n").as_bytes()).is_none());
-        }
-        for n in 1..=4 {
-            assert!(parse(format!("{prefix}{n} p{}\n", n - 1).as_bytes()).is_some());
-        }
-        for n in [63, 64] {
-            assert_eq!(
-                parse(format!("{prefix}1 p0{}\n", " p0 z0".repeat(n)).as_bytes()).is_some(),
-                n == 63
-            );
-        }
-    }
-}
-
 fn emit(plan: Plan) -> Result<Vec<u8>, String> {
     use cranelift_codegen::ir::{condcodes::IntCC, types, AbiParam, InstBuilder};
     use cranelift_codegen::settings::{self, Configurable};
@@ -187,4 +156,35 @@ fn emit(plan: Plan) -> Result<Vec<u8>, String> {
         .define_function(id, &mut ctx)
         .map_err(|e| e.to_string())?;
     module.finish().emit().map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bounded_stack() {
+        let prefix = "atto.scalar.projection.v1 ";
+        for bad in [
+            "0 p0",
+            "5 p0",
+            "1 p1",
+            "1 p0 z0",
+            "1 p0 p0",
+            "1 q0",
+            "1 p0;",
+            "1 p0\np0",
+            "2 p0 p1 z2",
+        ] {
+            assert!(parse(format!("{prefix}{bad}\n").as_bytes()).is_none());
+        }
+        for n in 1..=4 {
+            assert!(parse(format!("{prefix}{n} p{}\n", n - 1).as_bytes()).is_some());
+        }
+        for n in [63, 64] {
+            assert_eq!(
+                parse(format!("{prefix}1 p0{}\n", " p0 z0".repeat(n)).as_bytes()).is_some(),
+                n == 63
+            );
+        }
+    }
 }
