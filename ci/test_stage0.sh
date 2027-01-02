@@ -193,6 +193,80 @@ nm --defined-only "$tmp/contract.o" | grep -Eq '[[:space:]]atto_mini_fn_[0-9]+_i
 nm --defined-only "$tmp/contract.o" | grep -Eq '[[:space:]]atto_mini_fn_[0-9]+_bridge$'
 echo 'MINI_CANONICAL_IMPORT_REACHABILITY_PASS'
 
+# A named canonical module binds only its four public probe-ID functions.
+printf '%s\n' 'import module PerfIds as probes from core.perf_ids; pub fnc main():int{return probes.map_set()+15;}' > "$tmp/probe-ids.atto"
+run_contract_case "$tmp/probe-ids.atto" 42
+nm --defined-only "$tmp/contract.o" > "$tmp/probe-symbols"
+grep -Eq '[[:space:]]atto_mini_fn_[0-9]+_map_set$' "$tmp/probe-symbols"
+if grep -Eq '[[:space:]]atto_mini_fn_[0-9]+_(map_get_optional|map_delete|future_waiter_notify)$' "$tmp/probe-symbols"; then
+  echo 'unused probe ID member survived AOT pruning' >&2; exit 1
+fi
+for source in \
+  'import module PerfIds as probes from core.perf_ids; fnc main():int{return map_set();}' \
+  'import module PerfIds as probes from core.perf_ids; fnc main():int{return probes.actor_user_mail_queue();}' \
+  'import module PerfIds as probes from core.perf_ids; fnc main():int{return probes.map_set(1);}'; do
+  if printf '%s\n' "$source" | "$compiler" emit-object > "$tmp/probe-denied.o" 2> "$tmp/probe-denied.err"; then
+    echo "unexpected probe import success" >&2; exit 1
+  fi
+  test ! -s "$tmp/probe-denied.o"
+done
+echo 'MINI_CANONICAL_PROBE_IDS_PASS'
+
+# Pure canonical sizing runs through the registered module and transitive helper.
+cat > "$tmp/html-width.atto" <<'ATTO'
+import module html_text_width_v1 as width from core.html_text_width_v1;
+fnc quotient(int a,int b):int{return a/b;}
+pub fnc main():int{
+    let base: int = 36;
+    if width.octet_width(60) != 4 || width.octet_width(62) != 4 do return 1; fi
+    if width.checked_step(0,5,34) != -1 do return 2; fi
+    if base eq 36 || quotient(1,0) > 0 do return width.checked_step(base,42,34); fi
+    return 3;
+}
+ATTO
+run_contract_case "$tmp/html-width.atto" 42
+nm --defined-only "$tmp/contract.o" | grep -Eq '[[:space:]]atto_mini_fn_[0-9]+_checked_step$'
+nm --defined-only "$tmp/contract.o" | grep -Eq '[[:space:]]atto_mini_fn_[0-9]+_octet_width$'
+echo 'MINI_CANONICAL_HTML_WIDTH_PASS'
+
+# The entry ABI remains unchanged while the canonical capacity helper takes five arguments.
+cat > "$tmp/budget-growth.atto" <<'ATTO'
+import module budget_growth_v2 as growth from core.budget_growth_v2;
+pub fnc main():int{
+    if growth.plan(4,4,1,5,8) != -1 do return 1; fi
+    if growth.plan(9223372036854775807,9223372036854775807,1,9223372036854775807,9223372036854775807) != -1 do return 2; fi
+    return growth.plan(4,4,1,8,12)+34;
+}
+ATTO
+run_contract_case "$tmp/budget-growth.atto" 42
+nm --defined-only "$tmp/contract.o" | grep -Eq '[[:space:]]atto_mini_fn_[0-9]+_plan$'
+echo 'MINI_CANONICAL_BUDGET_GROWTH_PASS'
+
+cat > "$tmp/u32-endian.atto" <<'ATTO'
+import ns u32_endian as bytes from core.u32_endian;
+pub fnc main():int{
+    if bytes.u32_low8(305419896) != 120 || bytes.u32_lane1(305419896) != 86 || bytes.u32_lane2(305419896) != 52 || bytes.u32_lane3(305419896) != 18 do return 1; fi
+    if bytes.u32_pack_le(120,86,52,18) != 305419896 || bytes.u32_pack_be(18,52,86,120) != 305419896 do return 2; fi
+    if bytes.u32_pack_be(-1,-1,-1,-1) != 4294967295 || bytes.u32_lane3(4294967296) != 0 do return 3; fi
+    return 42;
+}
+ATTO
+run_contract_case "$tmp/u32-endian.atto" 42
+nm --defined-only "$tmp/contract.o" | grep -Eq '[[:space:]]atto_mini_fn_[0-9]+_u32_pack_le$'
+echo 'MINI_CANONICAL_U32_ENDIAN_PASS'
+
+# A dynamic invalid count reaches the checked-error path, even through a pure call.
+printf '%s\n' 'fnc shift(int a,int b):int{return a <<< b;} fnc main():int{return shift(1,64);}' > "$tmp/shift-range.atto"
+run_contract_case "$tmp/shift-range.atto" 99
+for source in 'fnc main(int a):int{return a <<< 64;}' 'fnc main(int a):int{return a >>> -1;}'; do
+  if printf '%s\n' "$source" | "$compiler" emit-object > "$tmp/shift-denied.o" 2> "$tmp/shift-denied.err"; then
+    echo "unexpected constant shift success" >&2; exit 1
+  fi
+  test ! -s "$tmp/shift-denied.o"
+  grep -F 'constant shift count outside 0..63' "$tmp/shift-denied.err"
+done
+echo 'MINI_CHECKED_SHIFT_RANGE_PASS'
+
 printf '%s\n' 'fnc main():int{int x=42;int y=x;drop! x;return y;}' > "$tmp/drop.atto"
 run_contract_case "$tmp/drop.atto" 42
 for bad in 'fnc main():int{int x=1;drop! x;return x;}' \

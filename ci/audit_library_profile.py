@@ -93,7 +93,11 @@ def audit(root):
 # The complete reviewed Mini guest closure, independent of Cargo and the
 # vendoring lock. Each added dependency needs its own reviewed content hash.
 APPROVED_UNITS = {
+    "library/core/budget_growth_v2.atto": "5d5d6baf82a03f6f46864f3bd461ed24a00b854d0f349606b817af7f3f86eba7",
+    "library/core/html_text_width_v1.atto": "5269bef3fc9214df54da131d68ca681ec1f531f0aeb4c4d0eb56d4d1ee5d0459",
     "library/core/identity.atto": "bed9da0b8cc8c9bee0e6e7fe302df1a1b2734699fd220f59af8a52ac67c18688",
+    "library/core/perf_ids.atto": "b5dc78d384ff747b35c38b512fba14a17ada610d85374ac0242797165c00ff8e",
+    "library/core/u32_endian.atto": "68c318400ae3d94689ae81d0fd6bf0e29f54990def2ddd859732a2fd9825090c",
 }
 
 

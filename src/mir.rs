@@ -1,12 +1,14 @@
 //! Typed scalar MIR with SSA locals and statically resolved pure-call instructions.
-use crate::expr::{Compare,Guard};
+use crate::expr::{self,Compare,Guard,Logic,Predicate};
 use crate::hir::{self,BinaryOp,Expr,ExprKind,Type};
 const MAX_CALLS_PER_FUNCTION:usize=64;
 #[derive(Debug,Clone,Copy,PartialEq,Eq)]
 pub enum Instruction{
- If(Compare), ReturnArm,
+ If(Compare), IfTrue, ReturnArm,
+ CompareValue(Compare), ShortCircuit(Logic), EndShortCircuit,
  ConstI64(i64),LoadParameter(usize),LoadLocal(usize),StoreLocal(usize),
- Call{function:usize,argc:usize},NegChecked,AddChecked,SubChecked,MulChecked,DivChecked
+ Call{function:usize,argc:usize},NegChecked,AddChecked,SubChecked,MulChecked,DivChecked,
+ BitAnd,ShiftLeft,ShiftRight
 }
 #[derive(Debug,Clone,PartialEq,Eq)]
 pub struct Function{pub name:String,pub parameter_count:usize,pub local_count:usize,pub result_type:Type,pub instructions:Vec<Instruction>,pub max_stack:usize}
@@ -20,7 +22,7 @@ fn resolve_versions(code: &mut [Instruction], locals: &[hir::Local]) -> Result<(
     let mut versions = Vec::new();
     for ins in code {
         match ins {
-            Instruction::If(_) => versions.push(latest.clone()),
+            Instruction::If(_) | Instruction::IfTrue => versions.push(latest.clone()),
             Instruction::ReturnArm => latest = versions.pop().ok_or("E_MINI_MIR: missing branch")?,
             Instruction::LoadLocal(slot) => {
                 *slot = *latest.get(*slot).ok_or("E_MINI_MIR: invalid read")?;
@@ -48,8 +50,8 @@ fn resolve_versions(code: &mut [Instruction], locals: &[hir::Local]) -> Result<(
 pub fn lower(hir:&hir::Program)->Result<Program,String>{
  let arities:Vec<usize>=hir.functions.iter().map(|f|f.parameter_names.len()).collect();
  let mut functions=Vec::with_capacity(hir.functions.len());
- for f in &hir.functions{
-  if f.parameter_names.len()>4||f.locals.len()>64{return Err("E_MINI_MIR: function resource limit exceeded".into());}
+ for (index,f) in hir.functions.iter().enumerate(){
+  if f.parameter_names.len()>expr::parameter_limit(index==hir.entry)||f.locals.len()>64{return Err("E_MINI_MIR: function resource limit exceeded".into());}
   let mut code=Vec::new();
   for (i,local) in f.locals.iter().take(hir::prefix_len(&f.guards,f.locals.len())).enumerate(){emit_expr(&local.initializer,f.parameter_names.len(),i,&mut code)?;code.push(Instruction::StoreLocal(i));}
   for step in &f.guards {
@@ -59,9 +61,13 @@ pub fn lower(hir:&hir::Program)->Result<Program,String>{
      code.push(Instruction::StoreLocal(*slot));
     }
     Guard::Drop(_)=>{}
-    Guard::Test(op,left,right)=>{
+    Guard::Test(Predicate::Compare(op,left,right))=>{
      for e in [left,right] {emit_expr(e,f.parameter_names.len(),f.locals.len(),&mut code)?;}
      code.push(Instruction::If(*op));
+    }
+    Guard::Test(predicate)=>{
+     emit_predicate(predicate,f.parameter_names.len(),f.locals.len(),&mut code)?;
+     code.push(Instruction::IfTrue);
     }
     Guard::Return(value)=>{
      emit_expr(value,f.parameter_names.len(),f.locals.len(),&mut code)?;
@@ -87,8 +93,8 @@ pub fn prune_unreachable(program:&Program)->Result<Program,String>{
  let count=program.functions.len();
  if count==0||count>32||program.entry>=count{return Err("E_MINI_MIR: invalid pruning roots".into());}
  let arities:Vec<_>=program.functions.iter().map(|f|f.parameter_count).collect();
- for f in &program.functions{
-  if f.parameter_count>4||f.local_count>64{return Err("E_MINI_MIR: pruning resource limit".into());}
+ for (index,f) in program.functions.iter().enumerate(){
+  if f.parameter_count>expr::parameter_limit(index==program.entry)||f.local_count>64{return Err("E_MINI_MIR: pruning resource limit".into());}
   if verify_stack(&f.instructions,f.parameter_count,f.local_count,&arities)?!=f.max_stack{return Err("E_MINI_MIR: invalid original stack metadata".into());}
  }
  let mut live=vec![false;count];let mut todo=vec![program.entry];
@@ -116,6 +122,23 @@ pub fn prune_unreachable(program:&Program)->Result<Program,String>{
  Ok(Program{functions,entry,max_call_depth:program.max_call_depth})
 }
 
+fn emit_predicate(predicate: &Predicate<Expr>, params: usize, locals: usize, out: &mut Vec<Instruction>) -> Result<(), String> {
+    match predicate {
+        Predicate::Compare(op, left, right) => {
+            emit_expr(left, params, locals, out)?;
+            emit_expr(right, params, locals, out)?;
+            out.push(Instruction::CompareValue(*op));
+        }
+        Predicate::Logic(op, left, right) => {
+            emit_predicate(left, params, locals, out)?;
+            out.push(Instruction::ShortCircuit(*op));
+            emit_predicate(right, params, locals, out)?;
+            out.push(Instruction::EndShortCircuit);
+        }
+    }
+    Ok(())
+}
+
 fn emit_expr(e:&Expr,params:usize,locals:usize,out:&mut Vec<Instruction>)->Result<(),String>{
  match &e.kind{
   ExprKind::Literal(n)=>out.push(Instruction::ConstI64(*n)),
@@ -127,7 +150,7 @@ fn emit_expr(e:&Expr,params:usize,locals:usize,out:&mut Vec<Instruction>)->Resul
   ExprKind::Neg(x)=>{emit_expr(x,params,locals,out)?;out.push(Instruction::NegChecked);}
   ExprKind::Binary(op,a,b)=>{
    emit_expr(a,params,locals,out)?;emit_expr(b,params,locals,out)?;
-   out.push(match op{BinaryOp::Add=>Instruction::AddChecked,BinaryOp::Sub=>Instruction::SubChecked,BinaryOp::Mul=>Instruction::MulChecked,BinaryOp::Div=>Instruction::DivChecked});
+   out.push(match op{BinaryOp::Add=>Instruction::AddChecked,BinaryOp::Sub=>Instruction::SubChecked,BinaryOp::Mul=>Instruction::MulChecked,BinaryOp::Div=>Instruction::DivChecked,BinaryOp::BitAnd=>Instruction::BitAnd,BinaryOp::ShiftLeft=>Instruction::ShiftLeft,BinaryOp::ShiftRight=>Instruction::ShiftRight});
   }
  }
  if out.len()>1024{return Err("E_MINI_MIR: instruction budget exceeded".into());}Ok(())
@@ -139,11 +162,25 @@ pub fn fold_constants(code:&[Instruction],local_count:usize)->Result<Vec<Instruc
  let mut output=Vec::with_capacity(code.len());
  for ins in code{
   match *ins{
-   Instruction::If(_) | Instruction::ReturnArm => {
+   Instruction::If(_) | Instruction::IfTrue | Instruction::ReturnArm | Instruction::ShortCircuit(_) => {
     let required = if matches!(ins,Instruction::If(_)) {2} else {1};
     if stack.len()!=required {return Err("E_MINI_MIR: invalid guard operands".into());}
     for (expr,_) in stack.drain(..) {output.extend(expr);}
     output.push(*ins);
+   }
+   Instruction::CompareValue(_) => {
+    if stack.len()!=2 {return Err("E_MINI_MIR: invalid comparison operands".into());}
+    let mut compared=Vec::new();
+    for (expr,_) in stack.drain(..) {compared.extend(expr);}
+    compared.push(*ins);
+    stack.push((compared,None));
+   }
+   Instruction::EndShortCircuit => {
+    if stack.len()!=1 {return Err("E_MINI_MIR: invalid short-circuit result".into());}
+    output.extend(stack.pop().unwrap().0);
+    output.push(*ins);
+    // The predicate value now belongs to the merged control-flow path.
+    stack.push((Vec::new(),None));
    }
    Instruction::ConstI64(n)=>stack.push((vec![*ins],Some(n))),
    Instruction::LoadParameter(_)=>stack.push((vec![*ins],None)),
@@ -170,16 +207,22 @@ pub fn fold_constants(code:&[Instruction],local_count:usize)->Result<Vec<Instruc
     if let Some(v)=value{let n=v.checked_neg().ok_or("E_MINI_MIR: constant negation overflow")?;prefix.clear();prefix.push(Instruction::ConstI64(n));stack.push((prefix,Some(n)));}
     else{prefix.push(*ins);stack.push((prefix,None));}
    }
-   Instruction::AddChecked|Instruction::SubChecked|Instruction::MulChecked|Instruction::DivChecked=>{
+   Instruction::AddChecked|Instruction::SubChecked|Instruction::MulChecked|Instruction::DivChecked|Instruction::BitAnd|Instruction::ShiftLeft|Instruction::ShiftRight=>{
     let(right_code,right)=stack.pop().ok_or("E_MINI_MIR: fold stack underflow at binary op")?;
     let(mut left_code,left)=stack.pop().ok_or("E_MINI_MIR: fold stack underflow at binary op")?;
     if matches!(*ins,Instruction::DivChecked)&&right==Some(0){return Err("E_MINI_MIR: constant division by zero".into());}
+    if matches!(*ins,Instruction::ShiftLeft|Instruction::ShiftRight) && right.is_some_and(|n| !(0..64).contains(&n)) {
+     return Err("E_MINI_MIR: constant shift count outside 0..63".into());
+    }
     if let(Some(a),Some(b))=(left,right){
      let n=match *ins{
       Instruction::AddChecked=>a.checked_add(b).ok_or("E_MINI_MIR: constant addition overflow")?,
       Instruction::SubChecked=>a.checked_sub(b).ok_or("E_MINI_MIR: constant subtraction overflow")?,
       Instruction::MulChecked=>a.checked_mul(b).ok_or("E_MINI_MIR: constant multiplication overflow")?,
       Instruction::DivChecked=>a.checked_div(b).ok_or("E_MINI_MIR: constant division overflow or zero")?,
+      Instruction::BitAnd=>a&b,
+      Instruction::ShiftLeft=>((a as u64) << (b as u32)) as i64,
+      Instruction::ShiftRight=>((a as u64) >> (b as u32)) as i64,
       _=>unreachable!()
      };left_code.clear();left_code.push(Instruction::ConstI64(n));stack.push((left_code,Some(n)));
     }else{left_code.extend(right_code);left_code.push(*ins);stack.push((left_code,None));}
@@ -193,17 +236,31 @@ pub fn fold_constants(code:&[Instruction],local_count:usize)->Result<Vec<Instruc
 pub fn verify_stack(code:&[Instruction],params:usize,locals:usize,arities:&[usize])->Result<usize,String>{
  if code.len()>1024{return Err("E_MINI_MIR: instruction budget exceeded".into());}
  let mut arms=Vec::new();
+ let mut circuits=0;
+ let mut predicate_value=false;
  let mut stored=vec![false;locals];
  let mut init=vec![false;locals];let(mut height,mut max)=(0usize,0usize);
  for ins in code{
+  if predicate_value && !matches!(ins,Instruction::ShortCircuit(_) | Instruction::EndShortCircuit | Instruction::IfTrue) {
+   return Err("E_MINI_MIR: predicate value used as scalar".into());
+  }
   match ins{
-   Instruction::If(_) if arms.len()<64 && height==2 => {arms.push(init.clone());height=0;}
-   Instruction::ReturnArm if !arms.is_empty() && height==1 => {init=arms.pop().unwrap();height=0;}
-   Instruction::If(_) | Instruction::ReturnArm => return Err("E_MINI_MIR: invalid guarded return".into()),
+   Instruction::CompareValue(_) if height==2 => {height=1;predicate_value=true;}
+   Instruction::ShortCircuit(_) if predicate_value && height==1 && circuits<64 => {
+    circuits+=1;height=0;predicate_value=false;
+   }
+   Instruction::EndShortCircuit if predicate_value && height==1 && circuits>0 => {circuits-=1;}
+   Instruction::IfTrue if predicate_value && height==1 && circuits==0 && arms.len()<64 => {
+    arms.push(init.clone());height=0;predicate_value=false;
+   }
+   Instruction::If(_) if circuits==0 && arms.len()<64 && height==2 => {arms.push(init.clone());height=0;}
+   Instruction::ReturnArm if circuits==0 && !arms.is_empty() && height==1 => {init=arms.pop().unwrap();height=0;}
+   Instruction::If(_) | Instruction::IfTrue | Instruction::ReturnArm | Instruction::CompareValue(_) |
+   Instruction::ShortCircuit(_) | Instruction::EndShortCircuit => return Err("E_MINI_MIR: invalid guarded return or predicate".into()),
    Instruction::ConstI64(_)=>height+=1,
    Instruction::LoadParameter(i)=>{if *i>=params{return Err("E_MINI_MIR: parameter index out of range".into());}height+=1;}
    Instruction::LoadLocal(i)=>{if *i>=locals||!init[*i]{return Err("E_MINI_MIR: read before local initialization".into());}height+=1;}
-   Instruction::StoreLocal(i)=>{if *i>=locals||stored[*i]||height!=1{return Err("E_MINI_MIR: invalid local store".into());}height-=1;stored[*i]=true;init[*i]=true;}
+   Instruction::StoreLocal(i)=>{if circuits!=0||*i>=locals||stored[*i]||height!=1{return Err("E_MINI_MIR: invalid local store".into());}height-=1;stored[*i]=true;init[*i]=true;}
    Instruction::Call{function,argc}=>{
     let expected=*arities.get(*function).ok_or("E_MINI_MIR: call target out of range")?;
     if expected!=*argc{return Err("E_MINI_MIR: call arity mismatch".into());}
@@ -211,11 +268,11 @@ pub fn verify_stack(code:&[Instruction],params:usize,locals:usize,arities:&[usiz
     height=height-*argc+1;
    }
    Instruction::NegChecked=>if height<1{return Err("E_MINI_MIR: stack underflow".into());},
-   Instruction::AddChecked|Instruction::SubChecked|Instruction::MulChecked|Instruction::DivChecked=>{if height<2{return Err("E_MINI_MIR: stack underflow".into());}height-=1;}
+   Instruction::AddChecked|Instruction::SubChecked|Instruction::MulChecked|Instruction::DivChecked|Instruction::BitAnd|Instruction::ShiftLeft|Instruction::ShiftRight=>{if height<2{return Err("E_MINI_MIR: stack underflow".into());}height-=1;}
   }
   max=max.max(height);if max>256{return Err("E_MINI_MIR: stack budget exceeded".into());}
  }
- if !arms.is_empty()||height!=1||stored.iter().any(|x|!*x){return Err("E_MINI_MIR: invalid final stack or uninitialized local".into());}
+ if !arms.is_empty()||circuits!=0||predicate_value||height!=1||stored.iter().any(|x|!*x){return Err("E_MINI_MIR: invalid final stack or uninitialized local".into());}
  Ok(max)
 }
 
@@ -296,6 +353,38 @@ pub fn verify_stack(code:&[Instruction],params:usize,locals:usize,arities:&[usiz
     for code in [vec![v,ReturnArm,v],vec![v,v,If(Compare::Eq),v],vec![v,If(Compare::Eq),v,ReturnArm,v],
                  vec![v,v,If(Compare::Eq),v,v,If(Compare::Eq),v,ReturnArm,v],vec![v,v,If(Compare::Eq),ReturnArm,v]] {
         assert!(verify_stack(&code,0,0,&[]).is_err());
+    }
+ }
+ #[test]
+ fn short_circuit_mir_requires_balanced_predicate_regions() {
+    use Instruction::*;
+    let v=ConstI64(1);
+    let cmp=CompareValue(Compare::Eq);
+    let or=ShortCircuit(Logic::Or);
+    for code in [vec![v,IfTrue,v,ReturnArm,v],vec![v,or,v,EndShortCircuit,v],
+                 vec![v,v,cmp,or,v,v,cmp,IfTrue,v,ReturnArm,v],
+                 vec![v,v,cmp,or,v,EndShortCircuit,IfTrue,v,ReturnArm,v],
+                 vec![v,v,cmp,v,AddChecked],vec![v,v,cmp,EndShortCircuit,IfTrue,v,ReturnArm,v]] {
+        assert!(verify_stack(&code,0,0,&[]).is_err(),"{code:?}");
+    }
+    let source="fnc div(int x,int y):int{return x/y;} fnc main(int a,int b):int{if a eq 0 || div(a,b) > 1 do return 42; fi return 7;}";
+    let m=lower(&hir::lower(&expr::parse_program(source).unwrap()).unwrap()).unwrap();
+    let live=prune_unreachable(&m).unwrap();
+    assert_eq!(live.functions.len(),2);
+    assert!(live.functions[live.entry].instructions.windows(2).any(|pair| pair==[cmp,or]));
+ }
+ #[test]
+ fn bitwise_precedence_and_checked_shift_folding() {
+    for (expr,expected) in [("1+2 <<< 3",24),("1<<<63",i64::MIN),("-1 >>> 1",i64::MAX),
+                            ("255 & 1 <<< 8",0),("(-1 <<< 8) & 255",0),("-1 >>> 0",-1)] {
+        let src=format!("fnc main():int{{return {expr};}}");
+        let m=lower(&hir::lower(&expr::parse_program(&src).unwrap()).unwrap()).unwrap();
+        assert_eq!(m.functions[m.entry].instructions,[Instruction::ConstI64(expected)],"{expr}");
+    }
+    for body in ["return a <<< 64;", "return a >>> -1;", "return a << 1;", "return a >> 1;",
+                 "if a & 255 eq 0 do return 42; fi return 7;"] {
+        let src=format!("fnc main(int a):int{{{body}}}");
+        assert!(expr::parse_program(&src).and_then(|p|hir::lower(&p)).and_then(|p|lower(&p)).is_err(),"{body}");
     }
  }
  #[test]fn emits_static_calls_and_validates_call_arity(){

@@ -1,7 +1,7 @@
 //! Typed actor-free HIR with resolved pure-function call graph.
 use crate::expr::{self, Guard, Expr as AstExpr, Op as AstOp};
 #[derive(Debug,Clone,Copy,PartialEq,Eq)] pub enum Type{I64}
-#[derive(Debug,Clone,Copy,PartialEq,Eq)] pub enum BinaryOp{Add,Sub,Mul,Div}
+#[derive(Debug,Clone,Copy,PartialEq,Eq)] pub enum BinaryOp{Add,Sub,Mul,Div,BitAnd,ShiftLeft,ShiftRight}
 #[derive(Debug,Clone,PartialEq,Eq)] pub enum ExprKind{
  Literal(i64),Parameter(usize),Local(usize),Call(usize,Vec<Expr>),Neg(Box<Expr>),Binary(BinaryOp,Box<Expr>,Box<Expr>)
 }
@@ -14,10 +14,10 @@ use crate::expr::{self, Guard, Expr as AstExpr, Op as AstOp};
 #[derive(Debug,Clone,PartialEq,Eq)] pub struct Program{pub functions:Vec<Function>,pub entry:usize,pub max_call_depth:usize}
 
 pub fn lower(ast:&expr::Program)->Result<Program,String>{
- if ast.functions.is_empty()||ast.functions.len()>32{return Err("E_MINI_HIR: invalid function count".into());}
+ if ast.functions.is_empty()||ast.functions.len()>32||ast.entry>=ast.functions.len(){return Err("E_MINI_HIR: invalid function count".into());}
  let mut functions=Vec::with_capacity(ast.functions.len());
- for function in &ast.functions{
-  if function.params.len()>4||function.locals.len()>64{return Err("E_MINI_HIR: function resource limit exceeded".into());}
+ for (index,function) in ast.functions.iter().enumerate(){
+  if function.params.len()>expr::parameter_limit(index==ast.entry)||function.locals.len()>64{return Err("E_MINI_HIR: function resource limit exceeded".into());}
   let mut nodes=0usize;let mut locals=Vec::with_capacity(function.locals.len());
   for (i,local) in function.locals.iter().enumerate(){
    let initializer=lower_expr(&local.initializer,&function.params,i,&function.locals,ast)?;
@@ -25,13 +25,13 @@ pub fn lower(ast:&expr::Program)->Result<Program,String>{
    nodes+=1;if nodes>512{return Err("E_MINI_HIR: node budget exceeded".into());}
   }
   let result=lower_expr(&function.result,&function.params,function.locals.len(),&function.locals,ast)?;
-  let lower_guard = |e| lower_expr(e,&function.params,function.locals.len(),&function.locals,ast);
+  let mut lower_guard = |e: &AstExpr| lower_expr(e,&function.params,function.locals.len(),&function.locals,ast);
   let mut guards = Vec::new();
   for step in &function.guards {
    guards.push(match step {
     Guard::Bind(i)=>Guard::Bind(*i),
     Guard::Drop(i)=>Guard::Drop(*i),
-    Guard::Test(op,a,b)=>Guard::Test(*op,lower_guard(a)?,lower_guard(b)?),
+    Guard::Test(predicate)=>Guard::Test(predicate.try_map(&mut lower_guard)?),
     Guard::Return(v)=>Guard::Return(lower_guard(v)?),
    });
   }
@@ -44,7 +44,7 @@ pub fn lower(ast:&expr::Program)->Result<Program,String>{
   for step in &f.guards {
    match step {
     Guard::Bind(_) | Guard::Drop(_)=>{},
-    Guard::Test(_,a,b)=>{collect_calls(a,&mut edges[i]);collect_calls(b,&mut edges[i]);}
+    Guard::Test(predicate)=>predicate.for_each_operand(&mut |e| collect_calls(e,&mut edges[i])),
     Guard::Return(v)=>collect_calls(v,&mut edges[i]),
    }
   }
@@ -93,7 +93,7 @@ fn lower_expr(ast:&AstExpr,params:&[String],visible_locals:usize,decls:&[expr::L
    }
    AstExpr::Neg(x)=>ExprKind::Neg(Box::new(go(x,params,visible,decls,program,depth+1,nodes)?)),
    AstExpr::Binary(op,a,b)=>{
-    let op=match op{AstOp::Add=>BinaryOp::Add,AstOp::Sub=>BinaryOp::Sub,AstOp::Mul=>BinaryOp::Mul,AstOp::Div=>BinaryOp::Div};
+    let op=match op{AstOp::Add=>BinaryOp::Add,AstOp::Sub=>BinaryOp::Sub,AstOp::Mul=>BinaryOp::Mul,AstOp::Div=>BinaryOp::Div,AstOp::BitAnd=>BinaryOp::BitAnd,AstOp::ShiftLeft=>BinaryOp::ShiftLeft,AstOp::ShiftRight=>BinaryOp::ShiftRight};
     ExprKind::Binary(op,Box::new(go(a,params,visible,decls,program,depth+1,nodes)?),Box::new(go(b,params,visible,decls,program,depth+1,nodes)?))
    }
   };let _=decls;Ok(Expr{ty:Type::I64,kind})
@@ -212,9 +212,10 @@ fn verify_lifetimes(locals: &[Local], guards: &[Guard<Expr>], result: &Expr, dro
                 events.push(Operation::Drop {owner:*owner});
                 continue;
             }
-            Guard::Test(_,left,right) => {
-                reads(left,&mut events);
-                reads(right,&mut events);
+            Guard::Test(predicate) => {
+                // A condition can only read scalar locals and call pure functions.
+                // Validate every potential read against the incoming ownership state.
+                predicate.for_each_operand(&mut |e| reads(e, &mut events));
                 pending.push(i);
                 Exit::Branch(i+1,usize::MAX)
             }
