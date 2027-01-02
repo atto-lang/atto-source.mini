@@ -104,8 +104,15 @@ nested return guards and a required fallback. Use `return` or statement-position
 
 ```atto
 fnc main(int a, int b):int {
-    if b eq 0 then return 0; fi
-    if b == 1 then return a; else return a/b; fi
+    if b eq 0 do
+        return 0;
+    fi
+
+    if b == 1 do
+        return a;
+    else do
+        return a/b;
+    fi
 }
 ```
 
@@ -113,8 +120,10 @@ Each condition evaluates left to right. Only the selected return runs.
 All arms undergo ownership, call and constant arithmetic checks before
 pruning. Conditions compare signed 64-bit values with `eq`, `==`, `!=`, `<`,
 `<=`, `>` or `>=`. Grouped predicate expressions support short-circuiting
-`&&` and `||`, with conjunction binding more tightly. Both `then` and `do`
-open return guards. Scalar bindings also accept `let name: int = expression;`
+`&&` and `||`, with conjunction binding more tightly. Use `if … do` and `elif … do` for statement guards.
+The optional `do` after `else` goes on the same line as `else`. Start a
+nested ordinary `if` on the next line. Bare statement `then` remains
+available for migration only. Scalar bindings also accept `let name: int = expression;`
 and `let int name = expression;`. Use `elif` for a chained comparison.
 Same-line `else if` and `elseif` are aliases.
 An `if` on the line after `else` starts a nested statement with its own `fi`.

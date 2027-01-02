@@ -12,7 +12,7 @@ const MAX_LOCALS: usize = 64;
 const MAX_FUNCTIONS: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Token { Selector(String), EqEq, NotEq, LessEq, GreaterEq, ShiftLeft, ShiftRight, AndAnd, OrOr, BorrowBang, DropBang, Transfer, CopyBang, Word(String), Number(String), Punct(char), Arrow }
+pub(crate) enum Token { ElseDo, Selector(String), EqEq, NotEq, LessEq, GreaterEq, ShiftLeft, ShiftRight, AndAnd, OrOr, BorrowBang, DropBang, Transfer, CopyBang, Word(String), Number(String), Punct(char), Arrow }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Compare { Eq, Ne, Lt, Le, Gt, Ge }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,6 +143,17 @@ impl Parser {
                 b if b.is_ascii_alphabetic()||b==b'_' => {
                     i+=1; while i<bytes.len()&&(bytes[i].is_ascii_alphanumeric()||bytes[i]==b'_'){i+=1;}
                     let word=&source[start..i];
+                    // Preserve the same-line marker without stealing a nested prefix "do if".
+                    if word == "do" && matches!(tokens.last(), Some(Token::Word(w)) if w == "else")
+                        && source[..start].trim_end_matches([' ', '\t']).ends_with("else") {
+                        let next = source[i..].trim_start_matches([' ', '\t'])
+                            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next();
+                        if !matches!(next, Some("if" | "ifnot" | "unless")) {
+                            tokens.pop();
+                            tokens.push(Token::ElseDo);
+                            continue;
+                        }
+                    }
                     if word=="if" && matches!(tokens.last(),Some(Token::Word(w)) if w=="else")
                         && source[..start].rsplit_once("else").is_some_and(|(_,gap)|!gap.contains('\n')) {
                         tokens.pop();
@@ -365,6 +376,7 @@ impl Parser {
     fn return_tree(&mut self, guards: &mut Vec<Guard<Expr>>, depth: usize) -> Result<Expr,String> {
         if depth >= MAX_DEPTH { return Err("E_MINI_PARSE: guard depth exceeded".into()); }
         let mut chained = false;
+        let mut opener = None;
         loop {
             if !chained { loop {
                 let slot = self.locals.len();
@@ -389,16 +401,21 @@ impl Parser {
             if !chained && !matches!(self.peek(), Some(Token::Word(w)) if w=="if") { break; }
             self.at += 1;
             let predicate = self.parse_predicate(0, 0)?;
-            match self.take()? {
-                Token::Word(w) if w == "then" || w == "do" => {}
-                _ => return Err("E_MINI_PARSE: expected then or do".into()),
+            let imperative = match self.take()? {
+                Token::Word(w) if w == "do" => true,
+                Token::Word(w) if w == "then" => false, // migration spelling
+                _ => return Err("E_MINI_PARSE: expected do".into()),
+            };
+            if opener.replace(imperative).is_some_and(|prior| prior != imperative) {
+                return Err("E_MINI_PARSE: inconsistent conditional arm opener".into());
             }
             guards.push(Guard::Test(predicate));
             let yes = self.scoped_arm(guards,depth+1)?;
             guards.push(Guard::Return(yes));
             chained = matches!(self.peek(),Some(Token::Word(w)) if w=="elif" || w=="elseif");
             if chained { continue; }
-            if matches!(self.peek(),Some(Token::Word(w)) if w=="else") {
+            if (imperative && self.peek() == Some(&Token::ElseDo))
+                || matches!(self.peek(),Some(Token::Word(w)) if w=="else") {
                 self.at += 1;
                 let no = self.scoped_arm(guards,depth+1)?;
                 self.expect_word("fi")?;
@@ -716,6 +733,24 @@ mod tests{
    "import fnc identity from core.identity; fnc identity(x:int):int{return x+1;} fnc main():int{return 0;}",
    "import fnc identity from core.identity; fnc main(identity:int):int{return identity;}",
   ]{assert!(parse_program(bad).is_err(),"{bad}");}
+ }
+ #[test] fn statement_else_do_is_scoped_to_its_guard() {
+  for body in [
+   "if a eq 0 do return 0; elif a == 1 do return 1; else do return a; fi",
+   "if a eq 0 do return 0; else do\nif a > 1 do return 2; fi return 1; fi",
+   "if a eq 0 do return 0; else return a; fi",
+  ] {
+   parse_program(&format!("fnc main(int a):int{{{body}}}")).unwrap();
+  }
+  for body in [
+   "if a eq 0 then return 0; else do return a; fi",
+   "if a eq 0 do return 0; elif a == 1 then return 1; else do return a; fi",
+   "if a eq 0 do return 0; else\ndo return a; fi",
+   "if a eq 0 do return 0; else do do return a; fi",
+   "if a eq 0 do return 0; else do if a > 1 do return 2; fi return 1; fi",
+  ] {
+   assert!(parse_program(&format!("fnc main(int a):int{{{body}}}")).is_err(),"{body}");
+  }
  }
  #[test] fn parses_compound_scalar_guards_and_typed_let() {
   let p=parse_program("fnc main(int a,int b,int c):int{let x:int=a; if x eq 0 || b >= 0 && (c+1) != 2 do return 42; fi return 7;}").unwrap();

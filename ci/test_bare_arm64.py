@@ -230,6 +230,24 @@ def shift_cases():
 
 
 def fixtures(exhaustive_html=False, exhaustive_capacity=False, exhaustive_endian=False):
+    yield b"""fnc main(int a, int b):int {
+    if b eq 0 do
+        return 0;
+    fi
+
+    if b == 1 do
+        return a;
+    else do
+        return a/b;
+    fi
+}""", [
+        ((MIN, 0, 0, 0), 0, 0),
+        ((MAX, 1, 0, 0), 0, MAX),
+        ((85, 2, 0, 0), 0, 42),
+        ((-85, 2, 0, 0), 0, -42),
+        ((85, -2, 0, 0), 0, -42),
+        ((MIN, -1, 0, 0), 1, SENTINEL),
+    ]
     yield SOURCE, CASES + list(differential_cases())
     yield b"""import module PerfIds as probes from core.perf_ids;
         pub fnc main(int a,int b,int c,int d):int {
@@ -237,7 +255,7 @@ def fixtures(exhaustive_html=False, exhaustive_capacity=False, exhaustive_endian
         }""", [((0,0,0,68),0,42), ((1,1,2,2),0,110)]
     yield b"""import ns identity as lib from 'core.identity';
         pub fnc main(int a,int b,int c,int d):int {
-            if a < b then const int x=lib.identity(c); ^ x; fi
+            if a < b do const int x=lib.identity(c); ^ x; fi
             ^ lib.identity(d);
         }""", [((MIN,MAX,MIN,0),0,MIN), ((0,0,1,MAX),0,MAX)]
     yield b"""import module html_text_width_v1 as widths from core.html_text_width_v1;
@@ -294,10 +312,10 @@ def fixtures(exhaustive_html=False, exhaustive_capacity=False, exhaustive_endian
     yield b"""fnc main(int a,int b,int c,int d):int {
         int x=a;
         BorrowMut<int> v=borrow! mut x;
-        if b < 0 then
+        if b < 0 do
             v.write(c/d);
             int y=copy! v;
-            if y > 0 then int z=move! x; ^ z; fi
+            if y > 0 do int z=move! x; ^ z; fi
             drop! x; ^ y;
         else
             int y=take! x; ^ y+b;
@@ -309,28 +327,28 @@ def fixtures(exhaustive_html=False, exhaustive_capacity=False, exhaustive_endian
         ((MAX,1,42,0),1,SENTINEL),
     ]
     yield b"""fnc main(int a,int b,int c,int d):int {
-        if a eq 0 then int y=b/c; ^ d; fi
+        if a eq 0 do int y=b/c; ^ d; fi
         int y=b+d; ^ y;
     }""", [((0,1,0,0),2,SENTINEL), ((1,40,0,2),0,42),
             ((0,MAX,1,1),0,1)]
     yield b"""fnc main(int a,int b,int c,int d):int {
-        if (a < b) then
-            if c > d then ^ 11; else ^ 12; fi
+        if (a < b) do
+            if c > d do ^ 11; else do ^ 12; fi
         else
-            if (a+0) > b then ^ 13; else ^ 14; fi
+            if (a+0) > b do ^ 13; else do ^ 14; fi
         fi
     }""", [((a,b,c,d), 0, (11 if c>d else 12) if a<b else (13 if a>b else 14))
            for a in [MIN,-1,0,2**32,MAX] for b in [MIN,-1,0,2**32,MAX]
            for c,d in [(MIN,MAX),(MAX,MIN)]]
     yield b"""fnc main(int a,int b,int c,int d):int {
-        if a < 0 then if b eq 0 then ^ d; fi ^ c/b; fi
+        if a < 0 do if b eq 0 do ^ d; fi ^ c/b; fi
         ^ a;
     }""", [((-1,0,1,42),0,42),((-1,2,84,0),0,42),((7,0,1,2),0,7),
             ((-1,-1,MIN,0),1,SENTINEL)]
     yield b"""fnc main(int a,int b,int c,int d):int{
         int x=a; BorrowMut<int> view=borrow! mut x; view.write(b);
-        if x eq 0 then return a; fi
-        if x == c then return d+1; else return a/c; fi
+        if x eq 0 do return a; fi
+        if x == c do return d+1; else do return a/c; fi
     }""", [
         ((42, 0, 0, MAX), 0, 42),
         ((MIN, -1, -1, 41), 0, 42),
@@ -341,7 +359,7 @@ def fixtures(exhaustive_html=False, exhaustive_capacity=False, exhaustive_endian
         ((31, 2**32, 0, 41), 2, SENTINEL),
     ]
     yield b"""fnc main(int a,int b,int c,int d):int{
-        if a/b eq c then return d; fi return 0;
+        if a/b eq c do return d; fi return 0;
     }""", [((1, 0, 0, 42), 2, SENTINEL), ((MIN, -1, 1, 2), 1, SENTINEL),
             ((-13, 3, -4, 42), 0, 42), ((-13, 3, -5, 42), 0, 0)]
     # The first write can fail even if the second overwrites its result.
