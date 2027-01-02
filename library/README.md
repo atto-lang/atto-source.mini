@@ -6,8 +6,8 @@ Reuse shared Atto portable APIs where possible. Keep OS-specific implementation 
 
 **No actors, no supervisors, no Atto Theatre, and no tenant VMs.**
 
-The current bootstrap ships one pinned scalar unit, `core.identity`. Reject
-direct or transitive dependencies on excluded services. Distributed, scientific,
+The current bootstrap ships two pinned scalar units, `core.identity` and `core.perf_ids`. The latter exposes the shared module `PerfIds` with the four general core probe IDs; actor-only probe IDs are excluded.
+Reject direct or transitive dependencies on excluded services. Distributed, scientific,
 time-series and hot-load modules remain outside Mini’s shared library profile.
 
 Select a dependency-closed subset using the shared profile resolver, vendor
@@ -22,10 +22,9 @@ and flags-2-env parity remain separate implementation and conformance gates.
 
 The source lock must use the independently approved tool/profile revision; the lock cannot choose an alternate policy snapshot. Mini outputs use the canonical `library/<layer>/...` mapping, never an alias or shadow root.
 
-## First scalar import
+## Registered scalar imports
 
-The scalar compiler accepts one registered import per file. The public
-function comes from the pinned shared source. These equivalent examples
+The scalar compiler accepts one registered import per file. Public functions come from the pinned shared source. These equivalent examples
 belong in separate programs.
 
 ```atto
@@ -34,13 +33,16 @@ import fnc identity as id from "core.identity";
 import ns identity as lib from 'core.identity';
 ```
 
-The last spelling exposes `lib.identity(42)`. The alias replaces the original
-binding. Namespace imports accept `namespace`, `ns` or the default kind.
+The last spelling exposes `lib.identity(42)`. Import the named probe-ID
+module with `import module PerfIds as probes from core.perf_ids;`, then
+call `probes.map_set()` or another registered member. The module binds its
+members through the selected namespace, and unused members are pruned from
+the native image. The alias replaces the original binding. Namespace imports accept `namespace`, `ns` or the default kind.
 The subset excludes alias paths, package lookup and filesystem fallback.
 
 | Layer | Mini admission |
 | --- | --- |
-| core | Only reviewed, dependency-closed freestanding units. Currently only identity. |
+| core | Only reviewed, dependency-closed freestanding units. Currently identity and the core probe-ID module. |
 | alloc | Requires an explicit allocator provider. None is registered yet. |
 | std | Requires a hosted target and registered units. None are shipped yet. |
 

@@ -193,6 +193,25 @@ nm --defined-only "$tmp/contract.o" | grep -Eq '[[:space:]]atto_mini_fn_[0-9]+_i
 nm --defined-only "$tmp/contract.o" | grep -Eq '[[:space:]]atto_mini_fn_[0-9]+_bridge$'
 echo 'MINI_CANONICAL_IMPORT_REACHABILITY_PASS'
 
+# A named canonical module binds only its four public probe-ID functions.
+printf '%s\n' 'import module PerfIds as probes from core.perf_ids; pub fnc main():int{return probes.map_set()+15;}' > "$tmp/probe-ids.atto"
+run_contract_case "$tmp/probe-ids.atto" 42
+nm --defined-only "$tmp/contract.o" > "$tmp/probe-symbols"
+grep -Eq '[[:space:]]atto_mini_fn_[0-9]+_map_set$' "$tmp/probe-symbols"
+if grep -Eq '[[:space:]]atto_mini_fn_[0-9]+_(map_get_optional|map_delete|future_waiter_notify)$' "$tmp/probe-symbols"; then
+  echo 'unused probe ID member survived AOT pruning' >&2; exit 1
+fi
+for source in \
+  'import module PerfIds as probes from core.perf_ids; fnc main():int{return map_set();}' \
+  'import module PerfIds as probes from core.perf_ids; fnc main():int{return probes.actor_user_mail_queue();}' \
+  'import module PerfIds as probes from core.perf_ids; fnc main():int{return probes.map_set(1);}'; do
+  if printf '%s\n' "$source" | "$compiler" emit-object > "$tmp/probe-denied.o" 2> "$tmp/probe-denied.err"; then
+    echo "unexpected probe import success" >&2; exit 1
+  fi
+  test ! -s "$tmp/probe-denied.o"
+done
+echo 'MINI_CANONICAL_PROBE_IDS_PASS'
+
 printf '%s\n' 'fnc main():int{int x=42;int y=x;drop! x;return y;}' > "$tmp/drop.atto"
 run_contract_case "$tmp/drop.atto" 42
 for bad in 'fnc main():int{int x=1;drop! x;return x;}' \

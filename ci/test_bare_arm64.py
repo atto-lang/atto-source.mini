@@ -1,6 +1,7 @@
 """Direct ABI execution. No OS syscall emulation, reset handler or board model."""
 from pathlib import Path
 import argparse
+import os
 import random
 import subprocess
 import tempfile
@@ -111,7 +112,7 @@ def run(root, target, source, cases):
     obj.write_bytes(subprocess.check_output(
         [compiler, "emit-object", "--target=" + triple], input=source))
     sysroot = subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip()
-    linker = Path(sysroot) / "lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld"
+    linker = os.environ.get("MINI_TEST_RUST_LLD", Path(sysroot) / "lib/rustlib/x86_64-unknown-linux-gnu/bin/rust-lld")
     subprocess.run([linker, "-flavor", "gnu", "--image-base=0x10000", "-e",
                     "atto_mini_eval", "--no-undefined", "-static", obj, "-o", image], check=True)
     audit(image, direct=True)
@@ -134,6 +135,10 @@ def run(root, target, source, cases):
 
 def fixtures():
     yield SOURCE, CASES + list(differential_cases())
+    yield b"""import module PerfIds as probes from core.perf_ids;
+        pub fnc main(int a,int b,int c,int d):int {
+            return probes.future_waiter_notify()+probes.map_set()+probes.map_get_optional()+probes.map_delete()+a-b+c-d;
+        }""", [((0,0,0,68),0,42), ((1,1,2,2),0,110)]
     yield b"""import ns identity as lib from 'core.identity';
         pub fnc main(int a,int b,int c,int d):int {
             if a < b then const int x=lib.identity(c); ^ x; fi

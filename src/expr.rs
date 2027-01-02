@@ -35,7 +35,40 @@ pub struct FunctionDecl {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Program { pub functions: Vec<FunctionDecl>, pub entry: usize }
 
-struct Parser { import: Option<(String, bool)>, tokens: Vec<Token>, at: usize, depth: usize, params: Vec<String>, locals: Vec<LocalDecl> }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ImportKind { Function, Namespace, Module }
+
+struct SharedUnit {
+    selector: &'static str,
+    name: &'static str,
+    kind: ImportKind,
+    source: &'static str,
+    exports: &'static [(&'static str, usize)],
+}
+const SHARED_UNITS: &[SharedUnit] = &[
+    SharedUnit {
+        selector: "core.identity",
+        name: "identity",
+        kind: ImportKind::Namespace,
+        source: include_str!("../library/core/identity.atto"),
+        exports: &[("identity", 1)],
+    },
+    SharedUnit {
+        selector: "core.perf_ids",
+        name: "PerfIds",
+        kind: ImportKind::Module,
+        source: include_str!("../library/core/perf_ids.atto"),
+        exports: &[("future_waiter_notify", 0), ("map_set", 0), ("map_get_optional", 0), ("map_delete", 0)],
+    },
+];
+
+struct Imported {
+    binding: String,
+    kind: ImportKind,
+    unit: &'static SharedUnit,
+}
+
+struct Parser { import: Option<Imported>, tokens: Vec<Token>, at: usize, depth: usize, params: Vec<String>, locals: Vec<LocalDecl> }
 
 impl Parser {
     fn new(source: &str) -> Result<Self, String> {
@@ -86,6 +119,9 @@ impl Parser {
                     i+=1; while i<bytes.len()&&(bytes[i].is_ascii_digit()||bytes[i]==b'_'){i+=1;}
                     tokens.push(Token::Number(source[start..i].to_owned()));
                 }
+                b'/' if bytes.get(i+1)==Some(&b'/') => {
+                    while i < bytes.len() && bytes[i] != b'\n' { i += 1; }
+                }
                 b'=' if bytes.get(i+1)==Some(&b'=') => {i+=2;tokens.push(Token::EqEq);}
                 b'-' if bytes.get(i+1)==Some(&b'>') => {i+=2;tokens.push(Token::Arrow);}
                 b'^'|b'+'|b'-'|b'*'|b'/'|b'('|b')'|b'{'|b'}'|b';'|b':'|b','|b'='|b'.'|b'<'|b'>' => {
@@ -117,7 +153,7 @@ impl Parser {
         match self.take()?{Token::Punct(x) if x==p=>Ok(()),_=>Err(format!("E_MINI_PARSE: expected punctuation {p}"))}
     }
     fn check_binding(&self, name: &str) -> Result<(),String> {
-        if self.import.as_ref().is_some_and(|(binding,_)| binding==name) {
+        if self.import.as_ref().is_some_and(|import| import.binding==name) {
             return Err("E_MINI_IMPORT: imported binding collision".into());
         }
         if primitive(name) {
@@ -128,10 +164,11 @@ impl Parser {
 
     fn registered_import(&mut self) -> Result<(),String> {
         self.expect_word("import")?;
-        let namespace = match self.peek() {
-            Some(Token::Word(w)) if w=="fnc" => { self.at+=1; false }
-            Some(Token::Word(w)) if w=="namespace" || w=="ns" => { self.at+=1; true }
-            _ => true,
+        let kind = match self.peek() {
+            Some(Token::Word(w)) if w == "fnc" => { self.at += 1; ImportKind::Function }
+            Some(Token::Word(w)) if w == "module" => { self.at += 1; ImportKind::Module }
+            Some(Token::Word(w)) if w == "namespace" || w == "ns" => { self.at += 1; ImportKind::Namespace }
+            _ => ImportKind::Namespace,
         };
         let Token::Word(export) = self.take()? else {
             return Err("E_MINI_IMPORT: expected export name".into());
@@ -159,31 +196,55 @@ impl Parser {
         match selector.split_once('.') {
             Some(("alloc",_)) => return Err("E_MINI_PROFILE: alloc requires an explicit allocator provider; none registered".into()),
             Some(("std",_)) => return Err("E_MINI_PROFILE: std requires a hosted target and a registered hosted unit".into()),
-            Some(("core","identity")) if export=="identity" => {}
-            _ => return Err("E_MINI_IMPORT: unregistered library unit or export".into()),
+            _ => {}
+        }
+        let unit = SHARED_UNITS.iter().find(|unit| unit.selector == selector)
+            .ok_or("E_MINI_IMPORT: unregistered library unit or export")?;
+        let valid = export == unit.name && match unit.kind {
+            ImportKind::Namespace => kind == ImportKind::Namespace || kind == ImportKind::Function,
+            ImportKind::Module => kind == ImportKind::Module,
+            ImportKind::Function => false,
+        };
+        if !valid {
+            return Err("E_MINI_IMPORT: unregistered library unit or export".into());
         }
         if reserved(&binding) {
             return Err("E_MINI_IMPORT: invalid binding".into());
         }
-        self.import=Some((binding,namespace));
+        self.import=Some(Imported { binding, kind, unit });
         Ok(())
     }
 
-    fn parse_program(mut self)->Result<Program,String>{
-        let mut functions=Vec::new();
-        if matches!(self.peek(),Some(Token::Word(w)) if w=="import"){
-            self.registered_import()?;
-            let canonical=include_str!("../library/core/identity.atto");
-            let units=Parser::new(canonical)?.parse_functions(Vec::new())?;
-            if units.len()!=1||units[0].name!="identity"||units[0].params.len()!=1{
-                return Err("E_MINI_IMPORT: invalid registered core.identity export".into());
-            }
-            functions.extend(units);
-        }
+    fn parse_program(self)->Result<Program,String>{
+        let functions = match &self.import {
+            Some(import) => Self::shared_functions(import.unit)?,
+            None => Vec::new(),
+        };
         let functions=self.parse_functions(functions)?;
         let entry=functions.iter().position(|f|f.name=="main").ok_or("E_MINI_PARSE: missing main function")?;
         Ok(Program{functions,entry})
     }
+    fn shared_functions(unit: &SharedUnit) -> Result<Vec<FunctionDecl>, String> {
+        let mut parser = Parser::new(unit.source)?;
+        // A registered module is one closed source unit. The importer owns its
+        // namespace; user code receives only the registered member names.
+        if unit.kind == ImportKind::Module {
+            parser.expect_word("define")?;
+            parser.expect_word("module")?;
+            parser.expect_word(unit.name)?;
+            parser.expect_word("as")?;
+            if parser.tokens.pop() != Some(Token::Word("end".into())) {
+                return Err("E_MINI_IMPORT: registered module is not closed".into());
+            }
+        }
+        let functions = parser.parse_functions(Vec::new())?;
+        if functions.len() != unit.exports.len() || functions.iter().zip(unit.exports)
+            .any(|(function, (name, arity))| function.name != *name || function.params.len() != *arity) {
+            return Err("E_MINI_IMPORT: registered source differs from its export contract".into());
+        }
+        Ok(functions)
+    }
+
     fn parse_functions(mut self,mut functions:Vec<FunctionDecl>)->Result<Vec<FunctionDecl>,String>{
         while self.at<self.tokens.len(){
             if functions.len()>=MAX_FUNCTIONS{return Err("E_MINI_PARSE: function limit exceeded".into());}
@@ -410,18 +471,28 @@ impl Parser {
         match self.take()?{
             Token::Number(s)=>Ok(Expr::Literal(parse_positive(&s)?)),
             Token::Word(mut name)=>{
-                if let Some((binding,namespace))=&self.import {
-                    if *binding==name {
-                        if *namespace {
+                if let Some(import) = &self.import {
+                    let unit = import.unit;
+                    let kind = import.kind;
+                    if import.binding == name {
+                        name = if kind == ImportKind::Function {
+                            unit.name.into()
+                        } else {
                             self.expect_punct('.')?;
-                            self.expect_word("identity")?;
-                        }
-                        if self.peek()!=Some(&Token::Punct('(')) {
+                            let Token::Word(member) = self.take()? else {
+                                return Err("E_MINI_IMPORT: expected registered member".into());
+                            };
+                            if !unit.exports.iter().any(|(export, _)| *export == member) {
+                                return Err("E_MINI_IMPORT: unregistered library member".into());
+                            }
+                            member
+                        };
+                        if self.peek() != Some(&Token::Punct('(')) {
                             return Err("E_MINI_IMPORT: expected direct function call".into());
                         }
-                        name="identity".into();
-                    } else if name=="identity" && self.peek()==Some(&Token::Punct('(')) {
-                        return Err("E_MINI_IMPORT: identity not bound by this import".into());
+                    } else if unit.exports.iter().any(|(export, _)| *export == name)
+                        && self.peek() == Some(&Token::Punct('(')) {
+                        return Err("E_MINI_IMPORT: library member not bound by this import".into());
                     }
                 }
                 if matches!(self.peek(),Some(Token::Punct('('))){
@@ -491,8 +562,23 @@ fn reserved(name: &str) -> bool {
     primitive(name) || matches!(name,"return"|"if"|"else"|"fi"|"then"|"const"|"fnc"|"import"|"as"|"from"|"pub"|"namespace"|"module"|"ns"|"main")
 }
 pub fn parse_program(source:&str)->Result<Program,String>{
-    let mut parser=Parser::new(source)?;
-    parser.tokens=flatten_modules(parser.tokens)?;
+    let mut parser = Parser::new(source)?;
+    if matches!(parser.peek(), Some(Token::Word(w)) if w == "import") {
+        parser.registered_import()?;
+    }
+    let tokens = parser.tokens.split_off(parser.at);
+    if let Some(import) = &parser.import {
+        for (i, token) in tokens.iter().enumerate() {
+            if !matches!(token, Token::Word(w) if w == "define") { continue; }
+            let module = i + 1 + usize::from(matches!(tokens.get(i + 1), Some(Token::Word(w)) if w == "pub"));
+            if matches!(tokens.get(module), Some(Token::Word(w)) if w == "module")
+                && matches!(tokens.get(module + 1), Some(Token::Word(w)) if w == &import.binding) {
+                return Err("E_MINI_IMPORT: imported binding collision".into());
+            }
+        }
+    }
+    parser.tokens = flatten_modules(tokens)?;
+    parser.at = 0;
     parser.parse_program()
 }
 
@@ -590,6 +676,28 @@ mod module_tests {
     fn rejected(source: &str, code: &str) {
         let error = parse_program(source).unwrap_err();
         assert!(error.starts_with(code), "{source}: {error}");
+    }
+
+    #[test]
+    fn registered_probe_ids_preserve_the_module_and_its_exports() {
+        assert_eq!(run("import module PerfIds from core.perf_ids;
+            pub fnc main():int { return PerfIds.future_waiter_notify() + PerfIds.map_set() + PerfIds.map_get_optional() + PerfIds.map_delete() - 68; }"), 42);
+        for selector in ["core.perf_ids", "'core.perf_ids'", "\"core.perf_ids\""] {
+            assert_eq!(run(&format!("import module PerfIds as probes from {selector};
+                pub fnc main():int {{ return probes.map_set()+15; }}")), 42);
+        }
+        for bad in [
+            "import module PerfIds as probes from core.perf_ids; fnc main():int{return map_set();}",
+            "import module PerfIds as probes from core.perf_ids; fnc main():int{return PerfIds.map_set();}",
+            "import module PerfIds as probes from core.perf_ids; fnc main():int{return probes.actor_user_mail_queue();}",
+            "import module PerfIds as probes from core.perf_ids; define module probes as pub fnc map_set():int{return 0;} end fnc main():int{return probes.map_set();}",
+            "import fnc map_set from core.perf_ids; fnc main():int{return map_set();}",
+            "import module PerfIds from actor.perf_ids; fnc main():int{return 0;}",
+        ] {
+            assert!(parse_program(bad).is_err(), "{bad}");
+        }
+        let bad_arity = parse_program("import module PerfIds from core.perf_ids; fnc main():int{return PerfIds.map_set(1);}").unwrap();
+        assert!(crate::hir::lower(&bad_arity).is_err());
     }
 
     #[test]

@@ -94,6 +94,7 @@ def audit(root):
 # vendoring lock. Each added dependency needs its own reviewed content hash.
 APPROVED_UNITS = {
     "library/core/identity.atto": "bed9da0b8cc8c9bee0e6e7fe302df1a1b2734699fd220f59af8a52ac67c18688",
+    "library/core/perf_ids.atto": "b5dc78d384ff747b35c38b512fba14a17ada610d85374ac0242797165c00ff8e",
 }
 
 
