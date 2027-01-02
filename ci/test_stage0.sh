@@ -212,6 +212,23 @@ for source in \
 done
 echo 'MINI_CANONICAL_PROBE_IDS_PASS'
 
+# Pure canonical sizing runs through the registered module and transitive helper.
+cat > "$tmp/html-width.atto" <<'ATTO'
+import module html_text_width_v1 as width from core.html_text_width_v1;
+fnc quotient(int a,int b):int{return a/b;}
+pub fnc main():int{
+    let base: int = 36;
+    if width.octet_width(60) != 4 || width.octet_width(62) != 4 do return 1; fi
+    if width.checked_step(0,5,34) != -1 do return 2; fi
+    if base eq 36 || quotient(1,0) > 0 do return width.checked_step(base,42,34); fi
+    return 3;
+}
+ATTO
+run_contract_case "$tmp/html-width.atto" 42
+nm --defined-only "$tmp/contract.o" | grep -Eq '[[:space:]]atto_mini_fn_[0-9]+_checked_step$'
+nm --defined-only "$tmp/contract.o" | grep -Eq '[[:space:]]atto_mini_fn_[0-9]+_octet_width$'
+echo 'MINI_CANONICAL_HTML_WIDTH_PASS'
+
 printf '%s\n' 'fnc main():int{int x=42;int y=x;drop! x;return y;}' > "$tmp/drop.atto"
 run_contract_case "$tmp/drop.atto" 42
 for bad in 'fnc main():int{int x=1;drop! x;return x;}' \

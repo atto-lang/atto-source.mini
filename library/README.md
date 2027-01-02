@@ -6,7 +6,11 @@ Reuse shared Atto portable APIs where possible. Keep OS-specific implementation 
 
 **No actors, no supervisors, no Atto Theatre, and no tenant VMs.**
 
-The current bootstrap ships two pinned scalar units, `core.identity` and `core.perf_ids`. The latter exposes the shared module `PerfIds` with the four general core probe IDs; actor-only probe IDs are excluded.
+The current bootstrap ships three pinned scalar units, `core.identity`,
+`core.perf_ids`, and `core.html_text_width_v1`. `PerfIds` exposes the four
+general core probe IDs. Actor-only probe IDs are excluded. The HTML sizing
+module provides integer octet widths and checked capacity stepping without
+writer, allocator, or I/O effects.
 Reject direct or transitive dependencies on excluded services. Distributed, scientific,
 time-series and hot-load modules remain outside Mini’s shared library profile.
 
@@ -37,12 +41,15 @@ The last spelling exposes `lib.identity(42)`. Import the named probe-ID
 module with `import module PerfIds as probes from core.perf_ids;`, then
 call `probes.map_set()` or another registered member. The module binds its
 members through the selected namespace, and unused members are pruned from
-the native image. The alias replaces the original binding. Namespace imports accept `namespace`, `ns` or the default kind.
+the native image. The same named-module form exposes
+`html_text_width_v1.octet_width` and `html_text_width_v1.checked_step`. The alias
+replaces the original binding. Namespace imports accept `namespace`, `ns` or
+the default kind.
 The subset excludes alias paths, package lookup and filesystem fallback.
 
 | Layer | Mini admission |
 | --- | --- |
-| core | Only reviewed, dependency-closed freestanding units. Currently identity and the core probe-ID module. |
+| core | Only reviewed, dependency-closed freestanding units. Currently identity, the core probe-ID module, and the HTML text sizing policy. |
 | alloc | Requires an explicit allocator provider. None is registered yet. |
 | std | Requires a hosted target and registered units. None are shipped yet. |
 

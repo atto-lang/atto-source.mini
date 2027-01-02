@@ -19,6 +19,17 @@ const STATUS_OK:i32=0;
 const STATUS_OVERFLOW:i32=1;
 const STATUS_DIV_ZERO:i32=2;
 
+fn comparison_cc(op: expr::Compare) -> IntCC {
+    match op {
+        expr::Compare::Eq => IntCC::Equal,
+        expr::Compare::Ne => IntCC::NotEqual,
+        expr::Compare::Lt => IntCC::SignedLessThan,
+        expr::Compare::Le => IntCC::SignedLessThanOrEqual,
+        expr::Compare::Gt => IntCC::SignedGreaterThan,
+        expr::Compare::Ge => IntCC::SignedGreaterThanOrEqual,
+    }
+}
+
 fn function_signature(module:&ObjectModule,parameters:usize)->cranelift_codegen::ir::Signature{
  let mut sig=module.make_signature();
  for _ in 0..parameters{sig.params.push(AbiParam::new(types::I64));}
@@ -77,19 +88,39 @@ fn emit(program:&mir::Program, target:Option<&str>)->Result<Vec<u8>,String>{
   let mut locals:Vec<Option<cranelift_codegen::ir::Value>>=vec![None;f.local_count];
   let call_result_slot=b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot,8,3));
   let mut fallback=Vec::new();
+  let mut predicate_merges=Vec::new();
   for ins in &f.instructions{
    use mir::Instruction as I;
    match ins{
-    I::If(op)=>{
-     let cc=match op {
-      expr::Compare::Eq=>IntCC::Equal,
-      expr::Compare::Lt=>IntCC::SignedLessThan,
-      expr::Compare::Gt=>IntCC::SignedGreaterThan,
-     };
+    I::If(_) | I::IfTrue=>{
      let yes=b.create_block();let no=b.create_block();
-     let cond=b.ins().icmp(cc,values[0],values[1]);
+     let cond=match ins {
+      I::If(op)=>b.ins().icmp(comparison_cc(*op),values[0],values[1]),
+      _=>b.ins().icmp_imm_u(IntCC::NotEqual,values[0],0),
+     };
      b.ins().brif(cond,yes,&[],no,&[]);
      values.clear();fallback.push(no);b.switch_to_block(yes);
+    }
+    I::CompareValue(op)=>{
+     let cond=b.ins().icmp(comparison_cc(*op),values[0],values[1]);
+     values.clear();values.push(b.ins().uextend(types::I64,cond));
+    }
+    I::ShortCircuit(op)=>{
+     let left=values.pop().ok_or("E_MINI_INTERNAL: missing predicate value")?;
+     let rhs=b.create_block();let merge=b.create_block();
+     b.append_block_param(merge,types::I64);
+     let cond=b.ins().icmp_imm_u(IntCC::NotEqual,left,0);
+     match op {
+      expr::Logic::And=>b.ins().brif(cond,rhs,&[],merge,&[BlockArg::Value(left)]),
+      expr::Logic::Or=>b.ins().brif(cond,merge,&[BlockArg::Value(left)],rhs,&[]),
+     };
+     predicate_merges.push(merge);b.switch_to_block(rhs);
+    }
+    I::EndShortCircuit=>{
+     let right=values.pop().ok_or("E_MINI_INTERNAL: missing predicate result")?;
+     let merge=predicate_merges.pop().ok_or("E_MINI_INTERNAL: missing predicate merge")?;
+     b.ins().jump(merge,&[BlockArg::Value(right)]);
+     b.switch_to_block(merge);values.push(b.block_params(merge)[0]);
     }
     I::ReturnArm=>{
      b.ins().store(MemFlagsData::new(),values[0],out_ptr,0);

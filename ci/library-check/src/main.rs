@@ -141,6 +141,10 @@ fn check_library(common: &Snapshot, pin: &Value) -> Outcome<()> {
     )?;
     let expected = [
         (
+            "stdlib/core/html_text_width_v1.atto",
+            "5269bef3fc9214df54da131d68ca681ec1f531f0aeb4c4d0eb56d4d1ee5d0459",
+        ),
+        (
             "stdlib/core/identity.atto",
             "bed9da0b8cc8c9bee0e6e7fe302df1a1b2734699fd220f59af8a52ac67c18688",
         ),

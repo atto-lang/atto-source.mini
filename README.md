@@ -103,8 +103,12 @@ fnc main(int a, int b):int {
 
 Each condition evaluates left to right. Only the selected return runs.
 All arms undergo ownership, call and constant arithmetic checks before
-pruning. Conditions compare signed 64-bit values with `eq`, `==`, `<` or `>`.
-Use `elif` for a chained comparison. Same-line `else if` and `elseif` are aliases.
+pruning. Conditions compare signed 64-bit values with `eq`, `==`, `!=`, `<`,
+`<=`, `>` or `>=`. Grouped predicate expressions support short-circuiting
+`&&` and `||`, with conjunction binding more tightly. Both `then` and `do`
+open return guards. Scalar bindings also accept `let name: int = expression;`
+and `let int name = expression;`. Use `elif` for a chained comparison.
+Same-line `else if` and `elseif` are aliases.
 An `if` on the line after `else` starts a nested statement with its own `fi`.
 Each nested arm must return. Arms can declare scalar locals, borrow,
 write through exclusive views, move and drop. Siblings can reuse names

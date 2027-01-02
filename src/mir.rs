@@ -1,10 +1,11 @@
 //! Typed scalar MIR with SSA locals and statically resolved pure-call instructions.
-use crate::expr::{Compare,Guard};
+use crate::expr::{Compare,Guard,Logic,Predicate};
 use crate::hir::{self,BinaryOp,Expr,ExprKind,Type};
 const MAX_CALLS_PER_FUNCTION:usize=64;
 #[derive(Debug,Clone,Copy,PartialEq,Eq)]
 pub enum Instruction{
- If(Compare), ReturnArm,
+ If(Compare), IfTrue, ReturnArm,
+ CompareValue(Compare), ShortCircuit(Logic), EndShortCircuit,
  ConstI64(i64),LoadParameter(usize),LoadLocal(usize),StoreLocal(usize),
  Call{function:usize,argc:usize},NegChecked,AddChecked,SubChecked,MulChecked,DivChecked
 }
@@ -20,7 +21,7 @@ fn resolve_versions(code: &mut [Instruction], locals: &[hir::Local]) -> Result<(
     let mut versions = Vec::new();
     for ins in code {
         match ins {
-            Instruction::If(_) => versions.push(latest.clone()),
+            Instruction::If(_) | Instruction::IfTrue => versions.push(latest.clone()),
             Instruction::ReturnArm => latest = versions.pop().ok_or("E_MINI_MIR: missing branch")?,
             Instruction::LoadLocal(slot) => {
                 *slot = *latest.get(*slot).ok_or("E_MINI_MIR: invalid read")?;
@@ -59,9 +60,13 @@ pub fn lower(hir:&hir::Program)->Result<Program,String>{
      code.push(Instruction::StoreLocal(*slot));
     }
     Guard::Drop(_)=>{}
-    Guard::Test(op,left,right)=>{
+    Guard::Test(Predicate::Compare(op,left,right))=>{
      for e in [left,right] {emit_expr(e,f.parameter_names.len(),f.locals.len(),&mut code)?;}
      code.push(Instruction::If(*op));
+    }
+    Guard::Test(predicate)=>{
+     emit_predicate(predicate,f.parameter_names.len(),f.locals.len(),&mut code)?;
+     code.push(Instruction::IfTrue);
     }
     Guard::Return(value)=>{
      emit_expr(value,f.parameter_names.len(),f.locals.len(),&mut code)?;
@@ -116,6 +121,23 @@ pub fn prune_unreachable(program:&Program)->Result<Program,String>{
  Ok(Program{functions,entry,max_call_depth:program.max_call_depth})
 }
 
+fn emit_predicate(predicate: &Predicate<Expr>, params: usize, locals: usize, out: &mut Vec<Instruction>) -> Result<(), String> {
+    match predicate {
+        Predicate::Compare(op, left, right) => {
+            emit_expr(left, params, locals, out)?;
+            emit_expr(right, params, locals, out)?;
+            out.push(Instruction::CompareValue(*op));
+        }
+        Predicate::Logic(op, left, right) => {
+            emit_predicate(left, params, locals, out)?;
+            out.push(Instruction::ShortCircuit(*op));
+            emit_predicate(right, params, locals, out)?;
+            out.push(Instruction::EndShortCircuit);
+        }
+    }
+    Ok(())
+}
+
 fn emit_expr(e:&Expr,params:usize,locals:usize,out:&mut Vec<Instruction>)->Result<(),String>{
  match &e.kind{
   ExprKind::Literal(n)=>out.push(Instruction::ConstI64(*n)),
@@ -139,11 +161,25 @@ pub fn fold_constants(code:&[Instruction],local_count:usize)->Result<Vec<Instruc
  let mut output=Vec::with_capacity(code.len());
  for ins in code{
   match *ins{
-   Instruction::If(_) | Instruction::ReturnArm => {
+   Instruction::If(_) | Instruction::IfTrue | Instruction::ReturnArm | Instruction::ShortCircuit(_) => {
     let required = if matches!(ins,Instruction::If(_)) {2} else {1};
     if stack.len()!=required {return Err("E_MINI_MIR: invalid guard operands".into());}
     for (expr,_) in stack.drain(..) {output.extend(expr);}
     output.push(*ins);
+   }
+   Instruction::CompareValue(_) => {
+    if stack.len()!=2 {return Err("E_MINI_MIR: invalid comparison operands".into());}
+    let mut compared=Vec::new();
+    for (expr,_) in stack.drain(..) {compared.extend(expr);}
+    compared.push(*ins);
+    stack.push((compared,None));
+   }
+   Instruction::EndShortCircuit => {
+    if stack.len()!=1 {return Err("E_MINI_MIR: invalid short-circuit result".into());}
+    output.extend(stack.pop().unwrap().0);
+    output.push(*ins);
+    // The predicate value now belongs to the merged control-flow path.
+    stack.push((Vec::new(),None));
    }
    Instruction::ConstI64(n)=>stack.push((vec![*ins],Some(n))),
    Instruction::LoadParameter(_)=>stack.push((vec![*ins],None)),
@@ -193,17 +229,31 @@ pub fn fold_constants(code:&[Instruction],local_count:usize)->Result<Vec<Instruc
 pub fn verify_stack(code:&[Instruction],params:usize,locals:usize,arities:&[usize])->Result<usize,String>{
  if code.len()>1024{return Err("E_MINI_MIR: instruction budget exceeded".into());}
  let mut arms=Vec::new();
+ let mut circuits=0;
+ let mut predicate_value=false;
  let mut stored=vec![false;locals];
  let mut init=vec![false;locals];let(mut height,mut max)=(0usize,0usize);
  for ins in code{
+  if predicate_value && !matches!(ins,Instruction::ShortCircuit(_) | Instruction::EndShortCircuit | Instruction::IfTrue) {
+   return Err("E_MINI_MIR: predicate value used as scalar".into());
+  }
   match ins{
-   Instruction::If(_) if arms.len()<64 && height==2 => {arms.push(init.clone());height=0;}
-   Instruction::ReturnArm if !arms.is_empty() && height==1 => {init=arms.pop().unwrap();height=0;}
-   Instruction::If(_) | Instruction::ReturnArm => return Err("E_MINI_MIR: invalid guarded return".into()),
+   Instruction::CompareValue(_) if height==2 => {height=1;predicate_value=true;}
+   Instruction::ShortCircuit(_) if predicate_value && height==1 && circuits<64 => {
+    circuits+=1;height=0;predicate_value=false;
+   }
+   Instruction::EndShortCircuit if predicate_value && height==1 && circuits>0 => {circuits-=1;}
+   Instruction::IfTrue if predicate_value && height==1 && circuits==0 && arms.len()<64 => {
+    arms.push(init.clone());height=0;predicate_value=false;
+   }
+   Instruction::If(_) if circuits==0 && arms.len()<64 && height==2 => {arms.push(init.clone());height=0;}
+   Instruction::ReturnArm if circuits==0 && !arms.is_empty() && height==1 => {init=arms.pop().unwrap();height=0;}
+   Instruction::If(_) | Instruction::IfTrue | Instruction::ReturnArm | Instruction::CompareValue(_) |
+   Instruction::ShortCircuit(_) | Instruction::EndShortCircuit => return Err("E_MINI_MIR: invalid guarded return or predicate".into()),
    Instruction::ConstI64(_)=>height+=1,
    Instruction::LoadParameter(i)=>{if *i>=params{return Err("E_MINI_MIR: parameter index out of range".into());}height+=1;}
    Instruction::LoadLocal(i)=>{if *i>=locals||!init[*i]{return Err("E_MINI_MIR: read before local initialization".into());}height+=1;}
-   Instruction::StoreLocal(i)=>{if *i>=locals||stored[*i]||height!=1{return Err("E_MINI_MIR: invalid local store".into());}height-=1;stored[*i]=true;init[*i]=true;}
+   Instruction::StoreLocal(i)=>{if circuits!=0||*i>=locals||stored[*i]||height!=1{return Err("E_MINI_MIR: invalid local store".into());}height-=1;stored[*i]=true;init[*i]=true;}
    Instruction::Call{function,argc}=>{
     let expected=*arities.get(*function).ok_or("E_MINI_MIR: call target out of range")?;
     if expected!=*argc{return Err("E_MINI_MIR: call arity mismatch".into());}
@@ -215,7 +265,7 @@ pub fn verify_stack(code:&[Instruction],params:usize,locals:usize,arities:&[usiz
   }
   max=max.max(height);if max>256{return Err("E_MINI_MIR: stack budget exceeded".into());}
  }
- if !arms.is_empty()||height!=1||stored.iter().any(|x|!*x){return Err("E_MINI_MIR: invalid final stack or uninitialized local".into());}
+ if !arms.is_empty()||circuits!=0||predicate_value||height!=1||stored.iter().any(|x|!*x){return Err("E_MINI_MIR: invalid final stack or uninitialized local".into());}
  Ok(max)
 }
 
@@ -297,6 +347,24 @@ pub fn verify_stack(code:&[Instruction],params:usize,locals:usize,arities:&[usiz
                  vec![v,v,If(Compare::Eq),v,v,If(Compare::Eq),v,ReturnArm,v],vec![v,v,If(Compare::Eq),ReturnArm,v]] {
         assert!(verify_stack(&code,0,0,&[]).is_err());
     }
+ }
+ #[test]
+ fn short_circuit_mir_requires_balanced_predicate_regions() {
+    use Instruction::*;
+    let v=ConstI64(1);
+    let cmp=CompareValue(Compare::Eq);
+    let or=ShortCircuit(Logic::Or);
+    for code in [vec![v,IfTrue,v,ReturnArm,v],vec![v,or,v,EndShortCircuit,v],
+                 vec![v,v,cmp,or,v,v,cmp,IfTrue,v,ReturnArm,v],
+                 vec![v,v,cmp,or,v,EndShortCircuit,IfTrue,v,ReturnArm,v],
+                 vec![v,v,cmp,v,AddChecked],vec![v,v,cmp,EndShortCircuit,IfTrue,v,ReturnArm,v]] {
+        assert!(verify_stack(&code,0,0,&[]).is_err(),"{code:?}");
+    }
+    let source="fnc div(int x,int y):int{return x/y;} fnc main(int a,int b):int{if a eq 0 || div(a,b) > 1 do return 42; fi return 7;}";
+    let m=lower(&hir::lower(&expr::parse_program(source).unwrap()).unwrap()).unwrap();
+    let live=prune_unreachable(&m).unwrap();
+    assert_eq!(live.functions.len(),2);
+    assert!(live.functions[live.entry].instructions.windows(2).any(|pair| pair==[cmp,or]));
  }
  #[test]fn emits_static_calls_and_validates_call_arity(){
   let ast=expr::parse_program("pub fnc inc(x:int):int{return x+1;} pub fnc main():int{return inc(41);}").unwrap();

@@ -133,7 +133,27 @@ def run(root, target, source, cases):
         print("Freestanding", target, len(cases), "ABI cases passed,", len(code), "code bytes")
 
 
-def fixtures():
+def html_width_cases(exhaustive):
+    # Same independently described widths and capacity matrix as the shared
+    # source guest. Drive each case through the imported native guest ABI.
+    octets = range(-2, 258) if exhaustive else [-2, -1, 0, 1, 34, 38, 39, 60, 62, 65, 127, 255, 256, 257]
+    widths = {0: 3, 34: 6, 38: 5, 39: 5, 60: 4, 62: 4}
+    for octet in octets:
+        width = widths.get(octet, 1) if 0 <= octet <= 255 else -1
+        yield (0, 0, octet, 1), 0, width
+        capacities = range(-1, 8) if exhaustive else [-1, 0, 1, width + 1]
+        for capacity in capacities:
+            expected = 1 + width if width > 0 and capacity >= 1 + width else -1
+            yield (1, capacity, octet, 0), 0, expected
+    yield from [
+        ((-1, 10, 65, 0), 0, -1), ((0, 6, 34, 0), 0, 6), ((0, 5, 34, 0), 0, -1),
+        ((MAX - 1, MAX, 65, 0), 0, MAX), ((MAX - 1, MAX, 60, 0), 0, -1),
+        ((MAX, MAX, 65, 0), 0, -1), ((MIN, MIN, 65, 0), 0, -1),
+        ((MAX, MIN, 65, 0), 0, -1), ((0, MAX, 60, 0), 0, 4),
+    ]
+
+
+def fixtures(exhaustive_html=False):
     yield SOURCE, CASES + list(differential_cases())
     yield b"""import module PerfIds as probes from core.perf_ids;
         pub fnc main(int a,int b,int c,int d):int {
@@ -144,6 +164,23 @@ def fixtures():
             if a < b then const int x=lib.identity(c); ^ x; fi
             ^ lib.identity(d);
         }""", [((MIN,MAX,MIN,0),0,MIN), ((0,0,1,MAX),0,MAX)]
+    yield b"""import module html_text_width_v1 as widths from core.html_text_width_v1;
+        pub fnc main(int a,int b,int c,int d):int {
+            if d eq 1 do return widths.octet_width(c); fi
+            return widths.checked_step(a,b,c);
+        }""", list(html_width_cases(exhaustive_html))
+    yield b"""fnc divide(int a,int b):int{return a/b;}
+        fnc main(int a,int b,int c,int d):int {
+            let x: int = a;
+            if x eq 0 || b != 0 && divide(c,d) >= 1 do return 42; fi
+            return 7;
+        }""", [((0,0,1,0),0,42), ((1,0,1,0),0,7), ((1,1,1,0),2,SENTINEL),
+                ((1,1,MIN,-1),1,SENTINEL), ((1,1,12,3),0,42), ((1,1,-4,2),0,7)]
+    yield b"""fnc main(int a,int b,int c,int d):int {
+            if (a <= b || a eq 0) && c/d > 0 do return 42; fi
+            return 7;
+        }""", [((2,1,1,0),0,7), ((0,-1,1,0),2,SENTINEL), ((MIN,MAX,2,1),0,42),
+                ((MAX,MIN,1,0),0,7), ((0,-1,-2,1),0,7)]
     yield b"""fnc main(int a,int b,int c,int d):int {
         int x=a;
         BorrowMut<int> v=borrow! mut x;
@@ -242,5 +279,5 @@ if __name__ == "__main__":
     parser.add_argument("--target", choices=ABIS, default="arm64")
     with tempfile.TemporaryDirectory() as directory:
         target = parser.parse_args().target
-        for source, tests in fixtures():
+        for source, tests in fixtures(exhaustive_html=True):
             run(Path(directory), target, source, tests)

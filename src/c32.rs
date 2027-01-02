@@ -10,6 +10,19 @@ fn name(i: usize, entry: usize) -> String {
     }
 }
 
+// Bias unsigned bit patterns into signed order for ordered comparisons.
+fn comparison(op: crate::expr::Compare) -> &'static str {
+    use crate::expr::Compare;
+    match op {
+        Compare::Eq => "s[0]==s[1]",
+        Compare::Ne => "s[0]!=s[1]",
+        Compare::Lt => "(s[0]^SIGN)<(s[1]^SIGN)",
+        Compare::Le => "(s[0]^SIGN)<=(s[1]^SIGN)",
+        Compare::Gt => "(s[0]^SIGN)>(s[1]^SIGN)",
+        Compare::Ge => "(s[0]^SIGN)>=(s[1]^SIGN)",
+    }
+}
+
 pub fn emit(p: &Program, bytes: u8) -> String {
     let mut code = format!("#define MINI_ABI_BYTES {bytes}\n");
     code.push_str(include_str!("c32.h"));
@@ -29,13 +42,31 @@ pub fn emit(p: &Program, bytes: u8) -> String {
             for &ins in &f.instructions {
                 match ins {
                     I::If(op) => {
-                        // Bias unsigned bit patterns into signed order.
+                        writeln!(code, " if ({}) {{", comparison(op)).unwrap();
+                        top = 0;
+                        continue;
+                    }
+                    I::IfTrue => {
+                        code.push_str(" if (s[0]!=0) {\n");
+                        top = 0;
+                        continue;
+                    }
+                    I::CompareValue(op) => {
+                        writeln!(code, " s[0]=({});", comparison(op)).unwrap();
+                        top = 1;
+                        continue;
+                    }
+                    I::ShortCircuit(op) => {
                         code.push_str(match op {
-                            crate::expr::Compare::Eq => " if (s[0]==s[1]) {\n",
-                            crate::expr::Compare::Lt => " if ((s[0]^SIGN)<(s[1]^SIGN)) {\n",
-                            crate::expr::Compare::Gt => " if ((s[0]^SIGN)>(s[1]^SIGN)) {\n",
+                            crate::expr::Logic::And => " if (s[0]!=0) {\n",
+                            crate::expr::Logic::Or => " if (s[0]==0) {\n",
                         });
                         top = 0;
+                        continue;
+                    }
+                    I::EndShortCircuit => {
+                        code.push_str(" }\n");
+                        debug_assert_eq!(top, 1);
                         continue;
                     }
                     I::ReturnArm => {

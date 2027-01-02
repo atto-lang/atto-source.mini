@@ -25,13 +25,13 @@ pub fn lower(ast:&expr::Program)->Result<Program,String>{
    nodes+=1;if nodes>512{return Err("E_MINI_HIR: node budget exceeded".into());}
   }
   let result=lower_expr(&function.result,&function.params,function.locals.len(),&function.locals,ast)?;
-  let lower_guard = |e| lower_expr(e,&function.params,function.locals.len(),&function.locals,ast);
+  let mut lower_guard = |e: &AstExpr| lower_expr(e,&function.params,function.locals.len(),&function.locals,ast);
   let mut guards = Vec::new();
   for step in &function.guards {
    guards.push(match step {
     Guard::Bind(i)=>Guard::Bind(*i),
     Guard::Drop(i)=>Guard::Drop(*i),
-    Guard::Test(op,a,b)=>Guard::Test(*op,lower_guard(a)?,lower_guard(b)?),
+    Guard::Test(predicate)=>Guard::Test(predicate.try_map(&mut lower_guard)?),
     Guard::Return(v)=>Guard::Return(lower_guard(v)?),
    });
   }
@@ -44,7 +44,7 @@ pub fn lower(ast:&expr::Program)->Result<Program,String>{
   for step in &f.guards {
    match step {
     Guard::Bind(_) | Guard::Drop(_)=>{},
-    Guard::Test(_,a,b)=>{collect_calls(a,&mut edges[i]);collect_calls(b,&mut edges[i]);}
+    Guard::Test(predicate)=>predicate.for_each_operand(&mut |e| collect_calls(e,&mut edges[i])),
     Guard::Return(v)=>collect_calls(v,&mut edges[i]),
    }
   }
@@ -212,9 +212,10 @@ fn verify_lifetimes(locals: &[Local], guards: &[Guard<Expr>], result: &Expr, dro
                 events.push(Operation::Drop {owner:*owner});
                 continue;
             }
-            Guard::Test(_,left,right) => {
-                reads(left,&mut events);
-                reads(right,&mut events);
+            Guard::Test(predicate) => {
+                // A condition can only read scalar locals and call pure functions.
+                // Validate every potential read against the incoming ownership state.
+                predicate.for_each_operand(&mut |e| reads(e, &mut events));
                 pending.push(i);
                 Exit::Branch(i+1,usize::MAX)
             }
