@@ -1,12 +1,18 @@
 //! Bounded actor-free scalar frontend subset with pure named function calls.
 const MAX_TOKENS: usize = 512;
 const MAX_DEPTH: usize = 64;
-const MAX_PARAMS: usize = 4;
+pub(crate) const MAX_ENTRY_PARAMS: usize = 4;
+pub(crate) const MAX_HELPER_PARAMS: usize = 5;
+// An internal helper receives the same trailing result pointer but may use
+// one more scalar argument than the externally callable entry.
+pub(crate) fn parameter_limit(entry: bool) -> usize {
+    if entry { MAX_ENTRY_PARAMS } else { MAX_HELPER_PARAMS }
+}
 const MAX_LOCALS: usize = 64;
 const MAX_FUNCTIONS: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Token { Selector(String), EqEq, NotEq, LessEq, GreaterEq, AndAnd, OrOr, BorrowBang, DropBang, Transfer, CopyBang, Word(String), Number(String), Punct(char), Arrow }
+pub(crate) enum Token { Selector(String), EqEq, NotEq, LessEq, GreaterEq, ShiftLeft, ShiftRight, AndAnd, OrOr, BorrowBang, DropBang, Transfer, CopyBang, Word(String), Number(String), Punct(char), Arrow }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Compare { Eq, Ne, Lt, Le, Gt, Ge }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,7 +44,7 @@ pub enum Guard<T> {
     Return(T),
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Op { Add, Sub, Mul, Div }
+pub enum Op { Add, Sub, Mul, Div, BitAnd, ShiftLeft, ShiftRight }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Expr {
     Literal(i64), Param(usize), Local(usize), Call(String, Vec<Expr>),
@@ -68,6 +74,13 @@ struct SharedUnit {
 }
 const SHARED_UNITS: &[SharedUnit] = &[
     SharedUnit {
+        selector: "core.budget_growth_v2",
+        name: "budget_growth_v2",
+        kind: ImportKind::Module,
+        source: include_str!("../library/core/budget_growth_v2.atto"),
+        exports: &[("plan", 5)],
+    },
+    SharedUnit {
         selector: "core.html_text_width_v1",
         name: "html_text_width_v1",
         kind: ImportKind::Module,
@@ -87,6 +100,13 @@ const SHARED_UNITS: &[SharedUnit] = &[
         kind: ImportKind::Module,
         source: include_str!("../library/core/perf_ids.atto"),
         exports: &[("future_waiter_notify", 0), ("map_set", 0), ("map_get_optional", 0), ("map_delete", 0)],
+    },
+    SharedUnit {
+        selector: "core.u32_endian",
+        name: "u32_endian",
+        kind: ImportKind::Namespace,
+        source: include_str!("../library/core/u32_endian.atto"),
+        exports: &[("u32_low8", 1), ("u32_lane1", 1), ("u32_lane2", 1), ("u32_lane3", 1), ("u32_pack_le", 4), ("u32_pack_be", 4)],
     },
 ];
 
@@ -152,12 +172,14 @@ impl Parser {
                 }
                 b'=' if bytes.get(i+1)==Some(&b'=') => {i+=2;tokens.push(Token::EqEq);}
                 b'!' if bytes.get(i+1)==Some(&b'=') => {i+=2;tokens.push(Token::NotEq);}
+                b'<' if bytes.get(i..i+3)==Some(b"<<<") => {i+=3;tokens.push(Token::ShiftLeft);}
+                b'>' if bytes.get(i..i+3)==Some(b">>>") => {i+=3;tokens.push(Token::ShiftRight);}
                 b'<' if bytes.get(i+1)==Some(&b'=') => {i+=2;tokens.push(Token::LessEq);}
                 b'>' if bytes.get(i+1)==Some(&b'=') => {i+=2;tokens.push(Token::GreaterEq);}
                 b'&' if bytes.get(i+1)==Some(&b'&') => {i+=2;tokens.push(Token::AndAnd);}
                 b'|' if bytes.get(i+1)==Some(&b'|') => {i+=2;tokens.push(Token::OrOr);}
                 b'-' if bytes.get(i+1)==Some(&b'>') => {i+=2;tokens.push(Token::Arrow);}
-                b'^'|b'+'|b'-'|b'*'|b'/'|b'('|b')'|b'{'|b'}'|b';'|b':'|b','|b'='|b'.'|b'<'|b'>' => {
+                b'^'|b'&'|b'+'|b'-'|b'*'|b'/'|b'('|b')'|b'{'|b'}'|b';'|b':'|b','|b'='|b'.'|b'<'|b'>' => {
                     i+=1;tokens.push(Token::Punct(bytes[start] as char));
                 }
                 _=>return Err("E_MINI_PARSE: unsupported token".into()),
@@ -234,7 +256,8 @@ impl Parser {
         let unit = SHARED_UNITS.iter().find(|unit| unit.selector == selector)
             .ok_or("E_MINI_IMPORT: unregistered library unit or export")?;
         let valid = export == unit.name && match unit.kind {
-            ImportKind::Namespace => kind == ImportKind::Namespace || kind == ImportKind::Function,
+            ImportKind::Namespace => kind == ImportKind::Namespace ||
+                (kind == ImportKind::Function && unit.exports.len() == 1 && unit.exports[0].0 == unit.name),
             ImportKind::Module => kind == ImportKind::Module,
             ImportKind::Function => false,
         };
@@ -294,7 +317,7 @@ impl Parser {
                     let param=if primitive(&first){self.at-=1;self.expect_int()?;match self.take()?{Token::Word(n)=>n,_=>return Err("E_MINI_PARSE: expected parameter name".into())}}
                     else{self.expect_punct(':')?;self.expect_int()?;first};
                     self.check_binding(&param)?;
-                    if self.params.len()>=MAX_PARAMS||self.params.contains(&param){return Err("E_MINI_PARSE: duplicate or excessive parameters".into());}
+                    if self.params.len()>=parameter_limit(name=="main")||self.params.contains(&param){return Err("E_MINI_PARSE: duplicate or excessive parameters".into());}
                     self.params.push(param);
                     match self.peek(){Some(Token::Punct(','))=>self.at+=1,Some(Token::Punct(')'))=>break,_=>return Err("E_MINI_PARSE: expected comma or )".into())}
                 }
@@ -399,7 +422,9 @@ impl Parser {
             self.expect_punct(')')?;
             group
         } else {
-            let left = self.parse_expr(0)?;
+            // Equality and ordered comparisons bind more tightly than integer
+            // bitwise AND. A bitwise operand here must be parenthesized.
+            let left = self.parse_expr(3)?;
             let cmp = match self.take()? {
                 Token::EqEq => Compare::Eq,
                 Token::NotEq => Compare::Ne,
@@ -410,7 +435,7 @@ impl Parser {
                 Token::Punct('>') => Compare::Gt,
                 _ => return Err("E_MINI_PARSE: expected comparison".into()),
             };
-            Predicate::Compare(cmp, left, self.parse_expr(0)?)
+            Predicate::Compare(cmp, left, self.parse_expr(3)?)
         };
         loop {
             let (op, bp) = match self.peek() {
@@ -533,9 +558,18 @@ impl Parser {
         self.depth+=1;if self.depth>MAX_DEPTH{self.depth-=1;return Err("E_MINI_PARSE: expression depth exceeded".into());}
         let parsed=(||{
             let mut lhs=self.parse_primary()?;
-            while let Some(Token::Punct(ch))=self.peek(){
-                let(op,l,r)=match *ch{'='=>break,'+'=> (Op::Add,10,11),'-'=>(Op::Sub,10,11),'*'=>(Op::Mul,20,21),'/'=>(Op::Div,20,21),_=>break};
-                if l<min_bp{break;}self.at+=1;let rhs=self.parse_expr(r)?;
+            loop {
+                let (op, bp) = match self.peek() {
+                    Some(Token::Punct('&')) => (Op::BitAnd, 2),
+                    Some(Token::ShiftLeft) => (Op::ShiftLeft, 5),
+                    Some(Token::ShiftRight) => (Op::ShiftRight, 5),
+                    Some(Token::Punct('+')) => (Op::Add, 10),
+                    Some(Token::Punct('-')) => (Op::Sub, 10),
+                    Some(Token::Punct('*')) => (Op::Mul, 20),
+                    Some(Token::Punct('/')) => (Op::Div, 20),
+                    _ => break,
+                };
+                if bp<min_bp{break;}self.at+=1;let rhs=self.parse_expr(bp+1)?;
                 lhs=Expr::Binary(op,Box::new(lhs),Box::new(rhs));
             }Ok(lhs)
         })();
@@ -704,6 +738,23 @@ mod tests{
    assert!(parse_program(&format!("{import} fnc main():int{{return {call};}}")).is_err(),"{call}");
   }
  }
+ #[test] fn registered_capacity_and_endian_imports_keep_the_entry_arity() {
+  let capacity="import module budget_growth_v2 as growth from core.budget_growth_v2;";
+  let p=parse_program(&format!("{capacity} fnc main(int a,int b,int c,int d):int{{return growth.plan(a,b,c,d,d);}}")).unwrap();
+  assert_eq!(p.functions[0].params.len(),5);
+  assert!(crate::hir::lower(&p).is_ok());
+  for bad in [
+   "fnc main(int a,int b,int c,int d,int e):int{return e;}",
+   "fnc helper(int a,int b,int c,int d,int e,int f):int{return f;} fnc main():int{return 0;}",
+   "import fnc u32_endian from core.u32_endian; fnc main():int{return 0;}",
+   "import ns u32_endian as bytes from core.u32_endian; fnc main():int{return u32_low8(1);}",
+  ] {assert!(parse_program(bad).is_err(),"{bad}");}
+  let wrong=parse_program(&format!("{capacity} fnc main():int{{return growth.plan(1,2,3,4);}}")).unwrap();
+  assert!(crate::hir::lower(&wrong).is_err());
+  let p=parse_program("import ns u32_endian as bytes from core.u32_endian; fnc main():int{return bytes.u32_pack_le(1,2,3,4);}").unwrap();
+  assert_eq!(p.functions.len(),7);
+  assert!(crate::hir::lower(&p).is_ok());
+ }
  #[test] fn preserves_local_rules(){
   assert!(parse_program("pub fnc main(): int { int x = 1; return x; }").is_ok());
   assert!(parse_program("pub fnc main(): int { int x = y; int y = 2; return x; }").is_err());
@@ -760,7 +811,7 @@ mod module_tests {
                 ExprKind::Neg(x) => -eval(p, x, args),
                 ExprKind::Binary(op, a, b) => {
                     let (a, b) = (eval(p, a, args), eval(p, b, args));
-                    match op { BinaryOp::Add => a + b, BinaryOp::Sub => a - b, BinaryOp::Mul => a * b, BinaryOp::Div => a / b }
+                    match op { BinaryOp::Add => a + b, BinaryOp::Sub => a - b, BinaryOp::Mul => a * b, BinaryOp::Div => a / b, BinaryOp::BitAnd => a & b, BinaryOp::ShiftLeft => ((a as u64) << b) as i64, BinaryOp::ShiftRight => ((a as u64) >> b) as i64 }
                 }
                 ExprKind::Local(_) => unreachable!("these programs have no locals"),
             }

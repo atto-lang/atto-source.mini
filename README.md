@@ -26,7 +26,7 @@ Verify the linked executable independently of the compiler. Check guest and whol
 
 ## Evidence and current status
 
-Current compiler milestone: a restricted Linux x86_64 and AArch64 Cranelift AOT bootstrap accepts `main` with up to four signed-i64 parameters and checked runtime arithmetic (+, -, *, /). It emits an object exporting a status/output-pointer ABI. The parser accepts canonical pub fnc main(): int scalar entry syntax and selected hash-pinned scalar fixtures. Typed HIR and verified stack MIR are explicit stages; ordered single-assignment integer locals now lower through HIR/MIR; direct pure scalar calls now lower through explicit MIR Call instructions; recursive call graphs are rejected until a bounded recursion ABI exists. The ownership ledger checks every straight-line function before optimization. A standalone `drop! name;` ends the lifetime of an initialized scalar local. Earlier copies remain valid. Reading the local or dropping it twice is a compile error, even in unused functions. Parameters are outside this subset. Scalar lifetime termination emits no destructor. General loans, non-scalar moves, control-flow analysis and resource destruction remain future work. No zero-GC implementation, full-language AOT guest or performance result has yet been certified. The initial implementation must start with actual standalone native guest execution and negative tests, then expand capability-by-capability. See [implementation roadmap](https://github.com/atto-lang/atto-source.mini/issues).
+Current compiler milestone: a restricted Linux x86_64 and AArch64 Cranelift AOT bootstrap accepts `main` with up to four signed-i64 parameters and checked runtime arithmetic (+, -, *, /). It emits an object exporting a status/output-pointer ABI. The parser accepts canonical pub fnc main(): int scalar entry syntax and selected hash-pinned scalar fixtures. Typed HIR and verified stack MIR are explicit stages; ordered single-assignment integer locals now lower through HIR/MIR; direct pure scalar calls now lower through explicit MIR Call instructions; recursive call graphs are rejected until a bounded recursion ABI exists. Local pure helpers accept up to five scalar arguments while the external entry remains limited to four. The ownership ledger checks every straight-line function before optimization. A standalone `drop! name;` ends the lifetime of an initialized scalar local. Earlier copies remain valid. Reading the local or dropping it twice is a compile error, even in unused functions. Parameters are outside this subset. Scalar lifetime termination emits no destructor. General loans, non-scalar moves, control-flow analysis and resource destruction remain future work. No zero-GC implementation, full-language AOT guest or performance result has yet been certified. The initial implementation must start with actual standalone native guest execution and negative tests, then expand capability-by-capability. See [implementation roadmap](https://github.com/atto-lang/atto-source.mini/issues).
 
 Record compiler/source/fixture SHA, toolchain, target, artifact hash, executed guest results, linkage and memory evidence. Zero-step CI is NOT_EXECUTED. Distinguish no tracing collector from no allocations; prove deterministic cleanup, bounded failure and no managed dependency before claiming process zero-GC. Measure compressed distribution, cold compile, cold startup, RSS, binary size and throughput separately.
 
@@ -88,6 +88,14 @@ local slots. Evaluation completes before the update. Earlier copies keep
 their values, and an error stops execution even if a later write would
 overwrite the result. Control flow joins and resource destructors remain
 unimplemented.
+
+### Integer byte operations
+
+Mini admits signed 64-bit bitwise AND (`&`), truncating left shift (`<<<`),
+and zero-fill right shift (`>>>`). Shift counts must be within 0 through 63.
+A known invalid count fails compilation. A runtime invalid count returns
+status 3 without publishing a result. Shift precedence is below arithmetic and
+above bitwise AND. Parenthesize a bitwise operand in a comparison guard.
 
 ### Conditional returns
 
@@ -163,8 +171,8 @@ object emission. The default build omits it. No cross-compiler runs inside Mini.
 The C32 ABI is `int atto_mini_eval(const word *args, word *out)`. Supply
 one aligned unsigned 64-bit word per parameter in declaration order and
 separate writable result storage. Words encode two’s-complement signed
-integers. Status 0 writes the result. Overflow (1) and division by zero (2)
-leave it unchanged. This pointer ABI differs from the 64-bit register ABI.
+integers. Status 0 writes the result. Overflow (1), division by zero (2),
+and invalid shift distance (3) leave it unchanged. This pointer ABI differs from the 64-bit register ABI.
 
 On Linux with ARM bare-metal GCC, RISC-V bare-metal GCC, Unicorn 2.1.4 and
 pyelftools 0.33, run `python3 ci/test_c32.py --flash 4096 --stack 512`.
@@ -198,14 +206,15 @@ Build with `cargo build --locked --features freestanding-arm64` and pass
 `emit-object --target=aarch64-unknown-none` to emit a little-endian ELF
 object. The target feature is disabled by default. The exported
 `atto_mini_eval` function takes the signed 64-bit arguments followed by
-an output pointer. Status 0 publishes a value. Overflow (1) and division
-by zero (2) leave the output unchanged.
+an output pointer. Status 0 publishes a value. Overflow (1), division
+by zero (2), and invalid shift distance (3) leave the output unchanged.
 
 On Linux AMD64 with rust-lld, binutils, Unicorn 2.1.4 and pyelftools 0.33,
 run `python3 ci/test_bare_arm64.py`. The harness links without libraries
 and supplies registers, a 4 KiB stack and an output page. It executes
-the compiled guest directly in CPU emulation. The stack limit applies to
-this fixture only. Board startup, interrupts, physical devices and
+the compiled guest directly in CPU emulation. Add `--exhaustive-capacity`
+to execute the full canonical capacity-growth matrix. The stack limit
+applies to this fixture only. Board startup, interrupts, physical devices and
 worst-case timing remain unqualified.
 
 ### Freestanding RV64 scalar probe

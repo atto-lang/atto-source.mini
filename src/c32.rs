@@ -91,6 +91,16 @@ pub fn emit(p: &Program, bytes: u8) -> String {
                         top -= 1;
                         writeln!(code," if(s[{top}]==SIGN) return 1;\n s[{top}]=-s[{top}];")
                     }
+                    I::BitAnd => {
+                        top -= 2;
+                        writeln!(code, " s[{top}]&=s[{}];", top+1)
+                    }
+                    I::ShiftLeft | I::ShiftRight => {
+                        top -= 2;
+                        let count = top+1;
+                        let op = if ins == I::ShiftLeft { "<<" } else { ">>" };
+                        writeln!(code, " if(s[{count}]>63ULL) return 3;\n s[{top}]=s[{top}]{op}(unsigned)s[{count}];")
+                    }
                     op => {
                         top -= 2;
                         let helper = match op {

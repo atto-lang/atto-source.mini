@@ -8,7 +8,7 @@ Every emitted object defines:
 
     i32 atto_mini_eval(i64 p0, ..., i64 pN, i64* output)
 
-There are zero to four signed-i64 source parameters. The output pointer is the final ABI argument. On initial Linux x86_64 this follows the platform native C calling convention.
+There are zero to four signed-i64 source parameters at the exported entry. The output pointer is the final ABI argument. Private pure helpers may take up to five source parameters. On initial Linux x86_64 this follows the platform native C calling convention.
 
 ## Status
 
@@ -16,9 +16,10 @@ There are zero to four signed-i64 source parameters. The output pointer is the f
 |---:|---|
 | 0 | Success; output slot has been written exactly once |
 | 1 | Signed overflow, including i64::MIN / -1 |
-| 2 | Division or remainder by zero |
+| 2 | Division by zero |
+| 3 | Shift distance outside 0 through 63 |
 
-On nonzero status, generated code does not write the output slot. i64::MIN % -1 is defined as zero and bypasses the trapping machine remainder instruction.
+On nonzero status, generated code does not write the output slot.
 
 ## Caller preconditions
 

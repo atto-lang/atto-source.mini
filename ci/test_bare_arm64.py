@@ -1,6 +1,7 @@
 """Direct ABI execution. No OS syscall emulation, reset handler or board model."""
 from pathlib import Path
 import argparse
+from itertools import product
 import os
 import random
 import subprocess
@@ -153,7 +154,80 @@ def html_width_cases(exhaustive):
     ]
 
 
-def fixtures(exhaustive_html=False):
+def expected_capacity(length, capacity, extra, limit, budget):
+    # Independent unbounded-integer version of the documented growth policy.
+    if length < 0 or capacity < length or extra < 0 or limit < capacity or budget < capacity:
+        return -1
+    need = length + extra
+    if need > limit:
+        return -1
+    if need <= capacity:
+        return capacity
+    available = budget - capacity
+    if available < need:
+        return -1
+    return min(max(capacity * 2, need), limit, available)
+
+
+def capacity_cases(exhaustive):
+    # Encode the two small independent bounds into the fourth entry parameter.
+    # The actual shared helper receives all five separate scalar arguments.
+    if exhaustive:
+        bounds = product(range(-1, 6), range(-1, 6), range(-1, 5),
+                         range(-1, 12, 2), range(-1, 17))
+    else:
+        bounds = [
+            (-1, 0, 0, 5, 8), (2, 1, 0, 5, 8), (1, 1, -1, 5, 8),
+            (1, 2, 0, 1, 8), (1, 2, 0, 5, 1), (1, 2, 0, 5, 2),
+            (0, 0, 0, 0, 0), (0, 0, 1, 5, 1), (1, 2, 1, 5, 2),
+            (2, 2, 1, 5, 4), (2, 2, 1, 5, 5), (2, 2, 1, 5, 6),
+            (2, 2, 3, 5, 8), (4, 4, 1, 5, 8), (4, 4, 1, 5, 9),
+            (4, 4, 2, 5, 16), (4, 4, 1, 7, 10), (4, 4, 1, 7, 16),
+            (3, 5, 4, 11, 12), (5, 5, 4, 11, 14), (5, 5, 4, 11, 16),
+        ]
+    for length, capacity, extra, limit, budget in bounds:
+        encoded = (limit+1)*32 + budget+1
+        yield (length, capacity, extra, encoded), 0, expected_capacity(length, capacity, extra, limit, budget)
+
+
+def endian_patterns(exhaustive):
+    yield from [MIN, MAX, -1, 0, 1, 255, 256, 0x12345678, 0x80000000, 0xffffffff, 1 << 32]
+    value = 1
+    for _ in range(500 if exhaustive else 8):
+        value = (value*1103515245 + 12345) & 0xffffffff
+        yield value
+
+
+def endian_lane_cases(exhaustive):
+    for value in endian_patterns(exhaustive):
+        for lane in range(4):
+            yield (value, lane, 0, 0), 0, (value >> (8*lane)) & 255
+
+
+def endian_pack_cases(exhaustive, little):
+    inputs = [(120, 86, 52, 18), (18, 52, 86, 120), (255,255,255,255),
+              (255,0,0,0), (0,0,0,128), (256,257,258,259), (-1,-1,-1,-1),
+              (MIN, MAX, -256, 1 << 32)]
+    inputs.extend(tuple((value >> (8*lane)) & 255 for lane in range(4)) for value in endian_patterns(exhaustive))
+    for args in inputs:
+        order = args if little else args[::-1]
+        expected = sum((value & 255) << (8*lane) for lane,value in enumerate(order))
+        yield args, 0, expected
+
+
+def shift_cases():
+    for a,b,d in [(1,0,0),(1,63,0),(MIN,1,0),(MAX,1,0),(-1,1,1),(-1,0,1),
+                  (-1,63,1),(MIN,63,1),(1,-1,0),(1,64,0),(1,MAX,1),(1,MIN,1),
+                  (0,64,1),(-1,64,1),(-1,-1,1)]:
+        if not 0 <= b < 64:
+            yield (a,b,0,d),3,SENTINEL
+        else:
+            bits = ((a & MASK)<<b)&MASK if d==0 else (a & MASK)>>b
+            value = bits-(1<<64) if bits >= 1<<63 else bits
+            yield (a,b,0,d),0,value
+
+
+def fixtures(exhaustive_html=False, exhaustive_capacity=False, exhaustive_endian=False):
     yield SOURCE, CASES + list(differential_cases())
     yield b"""import module PerfIds as probes from core.perf_ids;
         pub fnc main(int a,int b,int c,int d):int {
@@ -169,6 +243,40 @@ def fixtures(exhaustive_html=False):
             if d eq 1 do return widths.octet_width(c); fi
             return widths.checked_step(a,b,c);
         }""", list(html_width_cases(exhaustive_html))
+    yield b"""import module budget_growth_v2 as growth from core.budget_growth_v2;
+        pub fnc main(int a,int b,int c,int d):int {
+            let limit: int = (d >>> 5) - 1;
+            let budget: int = (d & 31) - 1;
+            return growth.plan(a,b,c,limit,budget);
+        }""", list(capacity_cases(exhaustive_capacity))
+    yield b"""import module budget_growth_v2 as growth from core.budget_growth_v2;
+        pub fnc main(int a,int b,int c,int d):int {
+            return growth.plan(a,b,c,d,d);
+        }""", [((a,b,c,d),0,expected_capacity(a,b,c,d,d)) for a,b,c,d in [
+            (1<<62,1<<62,1,MAX),(1<<61,1<<61,1,MAX),(MAX,MAX,1,MAX),
+            (MAX,MAX,0,MAX),(1,1,MAX,MAX),(0,0,MAX,MAX),
+            (MIN,0,1,MAX),(0,0,0,MIN),(0,MAX,0,MAX),(0,0,0,0),
+        ]]
+    yield b"""import ns u32_endian as bytes from core.u32_endian;
+        pub fnc main(int a,int b,int c,int d):int {
+            if b eq 0 do return bytes.u32_low8(a); fi
+            if b eq 1 do return bytes.u32_lane1(a); fi
+            if b eq 2 do return bytes.u32_lane2(a); fi
+            return bytes.u32_lane3(a);
+        }""", list(endian_lane_cases(exhaustive_endian))
+    for order in (b"le", b"be"):
+        source = b"import ns u32_endian as bytes from core.u32_endian; pub fnc main(int a,int b,int c,int d):int{return bytes.u32_pack_" + order + b"(a,b,c,d);}"
+        yield source, list(endian_pack_cases(exhaustive_endian, order == b"le"))
+    yield b"""fnc main(int a,int b,int c,int d):int {
+            if d eq 0 do return a <<< b; fi
+            return a >>> b;
+        }""", list(shift_cases())
+    yield b"""fnc shift(int a,int b):int{return a <<< b;}
+        fnc main(int a,int b,int c,int d):int {
+            if c eq 0 || shift(a,b) eq 0 do return 42; fi
+            return 7;
+        }""", [((1,-1,0,0),0,42), ((1,-1,1,0),3,SENTINEL), ((1,64,1,0),3,SENTINEL),
+                ((MIN,1,1,0),0,42), ((1,63,1,0),0,7)]
     yield b"""fnc divide(int a,int b):int{return a/b;}
         fnc main(int a,int b,int c,int d):int {
             let x: int = a;
@@ -277,7 +385,8 @@ def fixtures(exhaustive_html=False):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--target", choices=ABIS, default="arm64")
+    parser.add_argument("--exhaustive-capacity", action="store_true")
     with tempfile.TemporaryDirectory() as directory:
-        target = parser.parse_args().target
-        for source, tests in fixtures(exhaustive_html=True):
-            run(Path(directory), target, source, tests)
+        args = parser.parse_args()
+        for source, tests in fixtures(exhaustive_html=True, exhaustive_capacity=args.exhaustive_capacity, exhaustive_endian=True):
+            run(Path(directory), args.target, source, tests)

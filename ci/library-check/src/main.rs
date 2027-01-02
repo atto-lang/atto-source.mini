@@ -141,6 +141,10 @@ fn check_library(common: &Snapshot, pin: &Value) -> Outcome<()> {
     )?;
     let expected = [
         (
+            "stdlib/core/budget_growth_v2.atto",
+            "5d5d6baf82a03f6f46864f3bd461ed24a00b854d0f349606b817af7f3f86eba7",
+        ),
+        (
             "stdlib/core/html_text_width_v1.atto",
             "5269bef3fc9214df54da131d68ca681ec1f531f0aeb4c4d0eb56d4d1ee5d0459",
         ),
@@ -151,6 +155,10 @@ fn check_library(common: &Snapshot, pin: &Value) -> Outcome<()> {
         (
             "stdlib/core/perf_ids.atto",
             "b5dc78d384ff747b35c38b512fba14a17ada610d85374ac0242797165c00ff8e",
+        ),
+        (
+            "stdlib/core/u32_endian.atto",
+            "68c318400ae3d94689ae81d0fd6bf0e29f54990def2ddd859732a2fd9825090c",
         ),
     ];
     let locked = lock["units"].as_array().ok_or("lock.json has no units")?;
