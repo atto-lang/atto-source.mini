@@ -229,7 +229,10 @@ def shift_cases():
             yield (a,b,0,d),0,value
 
 
-def fixtures(exhaustive_html=False, exhaustive_capacity=False, exhaustive_endian=False):
+def fixtures(exhaustive_html=False, exhaustive_capacity=False, exhaustive_endian=False, *, direct_abi=False):
+    # The native result pointer follows the two actual parameters. C16/C32
+    # drivers use a fixed four-word input array and a separate result pointer.
+    pad = () if direct_abi else (0, 0)
     yield b"""fnc main(int a, int b):int {
     if b eq 0 do
         return 0;
@@ -241,12 +244,12 @@ def fixtures(exhaustive_html=False, exhaustive_capacity=False, exhaustive_endian
         return a/b;
     fi
 }""", [
-        ((MIN, 0, 0, 0), 0, 0),
-        ((MAX, 1, 0, 0), 0, MAX),
-        ((85, 2, 0, 0), 0, 42),
-        ((-85, 2, 0, 0), 0, -42),
-        ((85, -2, 0, 0), 0, -42),
-        ((MIN, -1, 0, 0), 1, SENTINEL),
+        ((MIN, 0, *pad), 0, 0),
+        ((MAX, 1, *pad), 0, MAX),
+        ((85, 2, *pad), 0, 42),
+        ((-85, 2, *pad), 0, -42),
+        ((85, -2, *pad), 0, -42),
+        ((MIN, -1, *pad), 1, SENTINEL),
     ]
     yield SOURCE, CASES + list(differential_cases())
     yield b"""import module PerfIds as probes from core.perf_ids;
@@ -408,5 +411,5 @@ if __name__ == "__main__":
     parser.add_argument("--exhaustive-capacity", action="store_true")
     with tempfile.TemporaryDirectory() as directory:
         args = parser.parse_args()
-        for source, tests in fixtures(exhaustive_html=True, exhaustive_capacity=args.exhaustive_capacity, exhaustive_endian=True):
+        for source, tests in fixtures(exhaustive_html=True, exhaustive_capacity=args.exhaustive_capacity, exhaustive_endian=True, direct_abi=True):
             run(Path(directory), args.target, source, tests)
