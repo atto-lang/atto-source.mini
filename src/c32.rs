@@ -98,8 +98,8 @@ pub fn emit(p: &Program, bytes: u8) -> String {
                     I::ShiftLeft | I::ShiftRight => {
                         top -= 2;
                         let count = top+1;
-                        let op = if ins == I::ShiftLeft { "<<" } else { ">>" };
-                        writeln!(code, " if(s[{count}]>63ULL) return 3;\n s[{top}]=s[{top}]{op}(unsigned)s[{count}];")
+                        let op = if ins == I::ShiftLeft { "shift_left" } else { "shift_right" };
+                        writeln!(code, " if(s[{count}]>63ULL) return 3;\n s[{top}]={op}(s[{top}],(unsigned)s[{count}]);")
                     }
                     op => {
                         top -= 2;

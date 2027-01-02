@@ -216,7 +216,9 @@ def endian_pack_cases(exhaustive, little):
 
 
 def shift_cases():
-    for a,b,d in [(1,0,0),(1,63,0),(MIN,1,0),(MAX,1,0),(-1,1,1),(-1,0,1),
+    boundary = [(-0x123456789abcdef, count, direction)
+                for count in (31, 32, 33) for direction in (0, 1)]
+    for a,b,d in boundary + [(1,0,0),(1,63,0),(MIN,1,0),(MAX,1,0),(-1,1,1),(-1,0,1),
                   (-1,63,1),(MIN,63,1),(1,-1,0),(1,64,0),(1,MAX,1),(1,MIN,1),
                   (0,64,1),(-1,64,1),(-1,-1,1)]:
         if not 0 <= b < 64:

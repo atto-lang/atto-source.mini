@@ -38,3 +38,25 @@ static inline int divide(word a, word b, word *out) {
     }
     *out=((a^b)&SIGN) ? -q : q; return 0;
 }
+/* The caller checks n < 64 before narrowing. RV32 has no compiler runtime
+   here, so only shift 32-bit halves by variable counts in 1..31. */
+static inline word shift_left(word x, unsigned n) {
+#if MINI_ABI_BYTES == 4
+    unsigned lo=(unsigned)x, hi=(unsigned)(x>>32);
+    if (!n) return x;
+    if (n>=32) return (word)(lo<<(n-32))<<32;
+    return ((word)((hi<<n)|(lo>>(32-n)))<<32) | (lo<<n);
+#else
+    return x<<n;
+#endif
+}
+static inline word shift_right(word x, unsigned n) {
+#if MINI_ABI_BYTES == 4
+    unsigned lo=(unsigned)x, hi=(unsigned)(x>>32);
+    if (!n) return x;
+    if (n>=32) return hi>>(n-32);
+    return ((word)(hi>>n)<<32) | (lo>>n) | (hi<<(32-n));
+#else
+    return x>>n;
+#endif
+}
