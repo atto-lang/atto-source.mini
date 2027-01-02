@@ -61,11 +61,11 @@ jobs:
           set -euo pipefail
           common="$RUNNER_TEMP/atto-common-source"
           git init "$common"
-          git -C "$common" -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-common-source.git 1e29ec38b5fb2511d95f1b0c89dd3a8841130dc0
+          git -C "$common" -c credential.helper= fetch --depth=1 https://github.com/atto-lang/atto-common-source.git 879c6b45309a144a115f7e81b001749b5c51248e
           git -C "$common" checkout --detach FETCH_HEAD
-          test "$(git -C "$common" rev-parse HEAD)" = 1e29ec38b5fb2511d95f1b0c89dd3a8841130dc0
-          test "$(git -C "$common" rev-parse HEAD^{tree})" = dbf191b2f9bd37d3d22970831493f0d538a94a8c
-          printf 'ATTO_COMMON_TOOL_ROOT=%s\nATTO_COMMON_TOOL_COMMIT=1e29ec38b5fb2511d95f1b0c89dd3a8841130dc0\n' "$common" >> "$GITHUB_ENV"
+          test "$(git -C "$common" rev-parse HEAD)" = 879c6b45309a144a115f7e81b001749b5c51248e
+          test "$(git -C "$common" rev-parse HEAD^{tree})" = f8857a5d1c5bd18283f8b7d277bf67745caffa1b
+          printf 'ATTO_COMMON_TOOL_ROOT=%s\nATTO_COMMON_TOOL_COMMIT=879c6b45309a144a115f7e81b001749b5c51248e\n' "$common" >> "$GITHUB_ENV"
       - name: Verify locked normal dependency graph
         run: |
           set -euo pipefail

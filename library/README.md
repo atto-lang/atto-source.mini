@@ -6,8 +6,16 @@ Reuse shared Atto portable APIs where possible. Keep OS-specific implementation 
 
 **No actors, no supervisors, no Atto Theatre, and no tenant VMs.**
 
-The current bootstrap ships one pinned scalar unit, `core.identity`. Reject
-direct or transitive dependencies on excluded services. Distributed, scientific,
+The current bootstrap ships five pinned scalar units, `core.identity`,
+`core.perf_ids`, `core.html_text_width_v1`, `core.budget_growth_v2`, and
+`core.u32_endian`. The capacity policy returns a proposed capacity based on
+length, current capacity, additional demand, limit and transient budget.
+The byte-lane functions pack and unpack unsigned 32-bit values using signed
+64-bit scalar representations. `PerfIds` exposes the four
+general core probe IDs. Actor-only probe IDs are excluded. The HTML sizing
+module provides integer octet widths and checked capacity stepping without
+writer, allocator, or I/O effects.
+Reject direct or transitive dependencies on excluded services. Distributed, scientific,
 time-series and hot-load modules remain outside Mini’s shared library profile.
 
 Select a dependency-closed subset using the shared profile resolver, vendor
@@ -22,10 +30,9 @@ and flags-2-env parity remain separate implementation and conformance gates.
 
 The source lock must use the independently approved tool/profile revision; the lock cannot choose an alternate policy snapshot. Mini outputs use the canonical `library/<layer>/...` mapping, never an alias or shadow root.
 
-## First scalar import
+## Registered scalar imports
 
-The scalar compiler accepts one registered import per file. The public
-function comes from the pinned shared source. These equivalent examples
+The scalar compiler accepts one registered import per file. Public functions come from the pinned shared source. These equivalent examples
 belong in separate programs.
 
 ```atto
@@ -34,13 +41,21 @@ import fnc identity as id from "core.identity";
 import ns identity as lib from 'core.identity';
 ```
 
-The last spelling exposes `lib.identity(42)`. The alias replaces the original
-binding. Namespace imports accept `namespace`, `ns` or the default kind.
+The last spelling exposes `lib.identity(42)`. Import the named probe-ID
+module with `import module PerfIds as probes from core.perf_ids;`, then
+call `probes.map_set()` or another registered member. The module binds its
+members through the selected namespace, and unused members are pruned from
+the native image. The same named-module form exposes
+`html_text_width_v1.octet_width`, `html_text_width_v1.checked_step`, and
+`budget_growth_v2.plan`. Use `import ns u32_endian as bytes from core.u32_endian;`
+for functions such as `bytes.u32_pack_le(1, 2, 3, 4)`. The alias
+replaces the original binding. Namespace imports accept `namespace`, `ns` or
+the default kind.
 The subset excludes alias paths, package lookup and filesystem fallback.
 
 | Layer | Mini admission |
 | --- | --- |
-| core | Only reviewed, dependency-closed freestanding units. Currently only identity. |
+| core | Only reviewed, dependency-closed freestanding units. Currently identity, probe IDs, HTML text sizing, capacity growth policy, and u32 byte lanes. |
 | alloc | Requires an explicit allocator provider. None is registered yet. |
 | std | Requires a hosted target and registered units. None are shipped yet. |
 

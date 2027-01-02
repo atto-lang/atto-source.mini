@@ -18,6 +18,18 @@ const LIMIT:usize=4096;
 const STATUS_OK:i32=0;
 const STATUS_OVERFLOW:i32=1;
 const STATUS_DIV_ZERO:i32=2;
+const STATUS_SHIFT_RANGE:i32=3;
+
+fn comparison_cc(op: expr::Compare) -> IntCC {
+    match op {
+        expr::Compare::Eq => IntCC::Equal,
+        expr::Compare::Ne => IntCC::NotEqual,
+        expr::Compare::Lt => IntCC::SignedLessThan,
+        expr::Compare::Le => IntCC::SignedLessThanOrEqual,
+        expr::Compare::Gt => IntCC::SignedGreaterThan,
+        expr::Compare::Ge => IntCC::SignedGreaterThanOrEqual,
+    }
+}
 
 fn function_signature(module:&ObjectModule,parameters:usize)->cranelift_codegen::ir::Signature{
  let mut sig=module.make_signature();
@@ -72,24 +84,44 @@ fn emit(program:&mir::Program, target:Option<&str>)->Result<Vec<u8>,String>{
   let entry=b.create_block();b.append_block_params_for_function_params(entry);b.switch_to_block(entry);
   let args=b.block_params(entry).to_vec();
   let out_ptr=*args.last().ok_or("E_MINI_INTERNAL: missing result pointer")?;
-  let overflow_block=b.create_block();let zero_block=b.create_block();
+  let overflow_block=b.create_block();let zero_block=b.create_block();let shift_range_block=b.create_block();
   let mut values=Vec::with_capacity(f.max_stack);
   let mut locals:Vec<Option<cranelift_codegen::ir::Value>>=vec![None;f.local_count];
   let call_result_slot=b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot,8,3));
   let mut fallback=Vec::new();
+  let mut predicate_merges=Vec::new();
   for ins in &f.instructions{
    use mir::Instruction as I;
    match ins{
-    I::If(op)=>{
-     let cc=match op {
-      expr::Compare::Eq=>IntCC::Equal,
-      expr::Compare::Lt=>IntCC::SignedLessThan,
-      expr::Compare::Gt=>IntCC::SignedGreaterThan,
-     };
+    I::If(_) | I::IfTrue=>{
      let yes=b.create_block();let no=b.create_block();
-     let cond=b.ins().icmp(cc,values[0],values[1]);
+     let cond=match ins {
+      I::If(op)=>b.ins().icmp(comparison_cc(*op),values[0],values[1]),
+      _=>b.ins().icmp_imm_u(IntCC::NotEqual,values[0],0),
+     };
      b.ins().brif(cond,yes,&[],no,&[]);
      values.clear();fallback.push(no);b.switch_to_block(yes);
+    }
+    I::CompareValue(op)=>{
+     let cond=b.ins().icmp(comparison_cc(*op),values[0],values[1]);
+     values.clear();values.push(b.ins().uextend(types::I64,cond));
+    }
+    I::ShortCircuit(op)=>{
+     let left=values.pop().ok_or("E_MINI_INTERNAL: missing predicate value")?;
+     let rhs=b.create_block();let merge=b.create_block();
+     b.append_block_param(merge,types::I64);
+     let cond=b.ins().icmp_imm_u(IntCC::NotEqual,left,0);
+     match op {
+      expr::Logic::And=>b.ins().brif(cond,rhs,&[],merge,&[BlockArg::Value(left)]),
+      expr::Logic::Or=>b.ins().brif(cond,merge,&[BlockArg::Value(left)],rhs,&[]),
+     };
+     predicate_merges.push(merge);b.switch_to_block(rhs);
+    }
+    I::EndShortCircuit=>{
+     let right=values.pop().ok_or("E_MINI_INTERNAL: missing predicate result")?;
+     let merge=predicate_merges.pop().ok_or("E_MINI_INTERNAL: missing predicate merge")?;
+     b.ins().jump(merge,&[BlockArg::Value(right)]);
+     b.switch_to_block(merge);values.push(b.block_params(merge)[0]);
     }
     I::ReturnArm=>{
      b.ins().store(MemFlagsData::new(),values[0],out_ptr,0);
@@ -134,6 +166,21 @@ fn emit(program:&mir::Program, target:Option<&str>)->Result<Vec<u8>,String>{
      };
      let ok=b.create_block();b.ins().brif(overflow,overflow_block,&[],ok,&[]);
      b.switch_to_block(ok);b.seal_block(ok);values.push(result);
+    }
+    I::BitAnd=>{
+     let right=values.pop().ok_or("E_MINI_INTERNAL: MIR stack underflow")?;
+     let left=values.pop().ok_or("E_MINI_INTERNAL: MIR stack underflow")?;
+     values.push(b.ins().band(left,right));
+    }
+    I::ShiftLeft|I::ShiftRight=>{
+     let count=values.pop().ok_or("E_MINI_INTERNAL: MIR stack underflow")?;
+     let value=values.pop().ok_or("E_MINI_INTERNAL: MIR stack underflow")?;
+     // Unsigned comparison excludes negative counts as well as 64 and above.
+     let invalid=b.ins().icmp_imm_u(IntCC::UnsignedGreaterThan,count,63);
+     let safe=b.create_block();
+     b.ins().brif(invalid,shift_range_block,&[],safe,&[]);
+     b.switch_to_block(safe);b.seal_block(safe);
+     values.push(if matches!(ins,I::ShiftLeft){b.ins().ishl(value,count)}else{b.ins().ushr(value,count)});
     }
     I::AddChecked|I::SubChecked|I::MulChecked=>{
      let right=values.pop().ok_or("E_MINI_INTERNAL: MIR stack underflow")?;
@@ -181,6 +228,7 @@ fn emit(program:&mir::Program, target:Option<&str>)->Result<Vec<u8>,String>{
   let ok=b.ins().iconst(types::I32,STATUS_OK as i64);b.ins().return_(&[ok]);
   b.switch_to_block(overflow_block);let overflow=b.ins().iconst(types::I32,STATUS_OVERFLOW as i64);b.ins().return_(&[overflow]);
   b.switch_to_block(zero_block);let zero=b.ins().iconst(types::I32,STATUS_DIV_ZERO as i64);b.ins().return_(&[zero]);
+  b.switch_to_block(shift_range_block);let invalid=b.ins().iconst(types::I32,STATUS_SHIFT_RANGE as i64);b.ins().return_(&[invalid]);
   b.seal_all_blocks();b.finalize(module.target_config());
   cranelift_codegen::verify_function(&ctx.func,module.isa()).map_err(|e|format!("CLIF verification failed: {e}"))?;
   module.define_function(id,&mut ctx).map_err(|e|format!("E_MINI_CODEGEN: define {}: {e}",f.name))?;

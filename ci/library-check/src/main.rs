@@ -13,7 +13,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
-const COMMON: &str = "81f98065748a330ceee82d3aa358f241e2dc7e1b";
+const COMMON: &str = "879c6b45309a144a115f7e81b001749b5c51248e";
 const PLATFORM: &str = "f8501202bcfceed94b35e0586b3ebc69dd5bc239";
 const COMPILER: &str = "target/release/atto-mini";
 
@@ -123,43 +123,83 @@ fn check_library(common: &Snapshot, pin: &Value) -> Outcome<()> {
     );
 
     let lock: Value = serde_json::from_slice(&fs::read("vendor/atto-stdlib/lock.json")?)?;
-    require(
-        lock["upstream"]["commit"] == pin["revision"] && lock["upstream"]["tree"] == pin["tree"],
-        "lock.json and the platform contract pin different commits",
+    let tree = succeed(
+        20,
+        &[
+            "git",
+            "-C",
+            text(&common.path)?,
+            "rev-parse",
+            &format!("{}^{{tree}}", common.commit),
+        ],
+        b"",
     )?;
-    let [unit] = lock["units"]
-        .as_array()
-        .ok_or("lock.json has no units")?
-        .as_slice()
-    else {
-        return Err("unexpected bootstrap closure".into());
-    };
-    let path = unit["source"].as_str().ok_or("unit without source")?;
     require(
-        path == "stdlib/core/identity.atto" && pin["path"] == path,
-        path,
+        lock["upstream"]["commit"] == common.commit
+            && lock["upstream"]["tree"] == String::from_utf8(tree)?.trim(),
+        "lock.json differs from the independently pinned common-source Git tree",
     )?;
-    require(shipped.contains(path), format!("Mini does not ship {path}"))?;
+    let expected = [
+        (
+            "stdlib/core/budget_growth_v2.atto",
+            "5d5d6baf82a03f6f46864f3bd461ed24a00b854d0f349606b817af7f3f86eba7",
+        ),
+        (
+            "stdlib/core/html_text_width_v1.atto",
+            "5269bef3fc9214df54da131d68ca681ec1f531f0aeb4c4d0eb56d4d1ee5d0459",
+        ),
+        (
+            "stdlib/core/identity.atto",
+            "bed9da0b8cc8c9bee0e6e7fe302df1a1b2734699fd220f59af8a52ac67c18688",
+        ),
+        (
+            "stdlib/core/perf_ids.atto",
+            "b5dc78d384ff747b35c38b512fba14a17ada610d85374ac0242797165c00ff8e",
+        ),
+        (
+            "stdlib/core/u32_endian.atto",
+            "68c318400ae3d94689ae81d0fd6bf0e29f54990def2ddd859732a2fd9825090c",
+        ),
+    ];
+    let locked = lock["units"].as_array().ok_or("lock.json has no units")?;
     require(
-        units[path].layer == "core" && units[path].imports.is_empty(),
-        path,
+        locked.len() == expected.len(),
+        "unexpected bootstrap closure",
     )?;
-    let data = common.read(path)?;
-    let local = fs::read(unit["output"].as_str().ok_or("unit without output")?)?;
-    require(data == local, format!("{path}: vendored bytes differ"))?;
-    require(pin["gitBlob"] == blob(&data)?, format!("{path}: blob"))?;
-    let digest = sha256(&data);
-    require(
-        [
-            &pin["sha256"],
-            &unit["source_sha256"],
-            &unit["output_sha256"],
-        ]
-        .iter()
-        .all(|known| **known == digest),
-        format!("{path}: digest"),
-    )?;
-    println!("adopted {path} {}", blob(&data)?);
+    for (path, reviewed_hash) in expected {
+        let mut matches = locked.iter().filter(|unit| unit["source"] == path);
+        let unit = matches.next().ok_or_else(|| format!("missing {path}"))?;
+        require(matches.next().is_none(), format!("duplicate {path}"))?;
+        require(shipped.contains(path), format!("Mini does not ship {path}"))?;
+        require(
+            units[path].layer == "core" && units[path].imports.is_empty(),
+            path,
+        )?;
+        let output = format!(
+            "library/{}",
+            path.strip_prefix("stdlib/").ok_or("invalid source path")?
+        );
+        require(unit["output"] == output, format!("{path}: output"))?;
+        let data = common.read(path)?;
+        let local = fs::read(&output)?;
+        require(data == local, format!("{path}: vendored bytes differ"))?;
+        let digest = sha256(&data);
+        require(
+            reviewed_hash == digest
+                && unit["source_sha256"] == digest
+                && unit["output_sha256"] == digest,
+            format!("{path}: digest"),
+        )?;
+        // Preserve the historical platform identity contract by proving the
+        // reviewed identity bytes are unchanged, rather than replacing it.
+        if path == "stdlib/core/identity.atto" {
+            require(
+                pin["path"] == path && pin["gitBlob"] == blob(&data)? && pin["sha256"] == digest,
+                format!("{path}: historical contract bytes"),
+            )?;
+        }
+        println!("adopted {path} {}", blob(&data)?);
+    }
     Ok(())
 }
 
